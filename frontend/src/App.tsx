@@ -7,6 +7,7 @@ import { ThemeProvider } from './context/ThemeContext';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const Settings = lazy(() => import('./pages/Settings'));
 const Landing = lazy(() => import('./pages/Landing'));
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
@@ -44,6 +45,7 @@ const App: React.FC = () => {
 
                 <Route path="/dashboard" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
                   <Route index element={<Dashboard />} />
+                  <Route path="settings" element={<Settings />} />
                   <Route path="admin" element={<AdministratorRoute><AdminDashboard /></AdministratorRoute>} />
                   <Route path="*" element={<Navigate to="/dashboard" replace />} />
                 </Route>

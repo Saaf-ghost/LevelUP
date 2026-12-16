@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { PieChart, Pie, Cell } from 'recharts';
-import { LogOut, ChevronDown, LayoutGrid, ShieldCheck } from 'lucide-react';
+import { LogOut, ChevronDown, LayoutGrid, ShieldCheck, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useSprint } from '../../context/SprintContext';
@@ -151,6 +151,7 @@ const Header: React.FC = () => {
             className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1.5 transition hover:border-line-strong"
             aria-haspopup="menu"
             aria-expanded={isProfileOpen}
+            aria-label="Profile menu"
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-[#f6b544] text-[10px] font-bold uppercase text-white">
               {user?.fullName.charAt(0)}
@@ -168,6 +169,17 @@ const Header: React.FC = () => {
                 <p className="mt-0.5 truncate text-[10px] text-ink-faint">{user?.email}</p>
               </div>
               <div className="py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfileOpen(false);
+                    navigate('/dashboard/settings');
+                  }}
+                  className="flex w-full items-center gap-2 px-4 py-2 text-xs font-medium text-ink-soft transition hover:bg-brand-soft hover:text-brand"
+                >
+                  <UserRound size={14} className="text-brand" />
+                  Profile and settings
+                </button>
                 <button
                   type="button"
                   onClick={() => {

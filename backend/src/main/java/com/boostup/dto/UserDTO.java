@@ -2,12 +2,15 @@ package com.boostup.dto;
 
 import com.boostup.model.User;
 
+import java.time.LocalDateTime;
+
 public record UserDTO(
         Long id,
         String email,
         String fullName,
         User.Role role,
-        Integer capacityPoints
+        Integer capacityPoints,
+        LocalDateTime createdAt
 ) {
     public static UserDTO from(User user) {
         return new UserDTO(
@@ -15,7 +18,8 @@ public record UserDTO(
                 user.getEmail(),
                 user.getFullName(),
                 user.getRole(),
-                user.getCapacityPoints()
+                user.getCapacityPoints(),
+                user.getCreatedAt()
         );
     }
 }

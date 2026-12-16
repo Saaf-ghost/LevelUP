@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useSprint } from '../context/SprintContext';
 import type { TaskStatus } from '../context/SprintContext';
 import { useAuth } from '../context/AuthContext';
@@ -21,6 +22,7 @@ import {
   Sparkles,
   ShieldCheck,
   Loader2,
+  UserRound,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -89,6 +91,7 @@ const ProjectCard: React.FC<{
 };
 
 export const Dashboard: React.FC = () => {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { isDark } = useTheme();
   const {
@@ -380,10 +383,16 @@ export const Dashboard: React.FC = () => {
               </div>
             </div>
 
-            <button type="button" onClick={() => setIsCreateProjOpen(true)} className="btn-primary px-4 py-2.5">
-              <Plus size={15} />
-              New project
-            </button>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button type="button" onClick={() => navigate('/dashboard/settings')} className="btn-quiet px-4 py-2.5">
+                <UserRound size={15} />
+                Profile and settings
+              </button>
+              <button type="button" onClick={() => setIsCreateProjOpen(true)} className="btn-primary px-4 py-2.5">
+                <Plus size={15} />
+                New project
+              </button>
+            </div>
           </div>
         </section>
 
