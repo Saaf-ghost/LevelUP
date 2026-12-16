@@ -67,13 +67,62 @@ export interface BurndownPoint {
   remainingPoints: number;
 }
 
+export interface VelocityMetrics {
+  plannedPoints: number;
+  completedPoints: number;
+  velocityRatio: number;
+}
+
+export interface VelocityTrendPoint {
+  sprintId: number;
+  sprintName: string;
+  endDate: string;
+  plannedPoints: number;
+  completedPoints: number;
+  velocityRatio: number;
+}
+
+export interface CapacityMetrics {
+  plannedPoints: number;
+  totalCapacityPoints: number;
+  remainingCapacity: number;
+  overloaded: boolean;
+}
+
+export interface WorkloadMetrics {
+  userId: number;
+  fullName: string;
+  assignedPoints: number;
+  completedPoints: number;
+  remainingPoints: number;
+  capacityPoints: number;
+  loadRatio: number;
+  overCapacity: boolean;
+  over120Percent: boolean;
+}
+
+export interface BottleneckMetrics {
+  taskId: number;
+  title: string;
+  status: TaskStatus;
+  hoursInCurrentStatus: number;
+  thresholdHours: number;
+}
+
 /** Deterministic metrics returned by GET /projects/{id}/metrics. */
 export interface ProjectMetrics {
   burndownPoints: BurndownPoint[];
+  completionRatios?: Record<string, number>;
+  velocityPatterns?: VelocityTrendPoint[];
   activeSprintHealthScore?: number | null;
   activeSprintStartDate?: string;
   activeSprintEndDate?: string;
   activeSprintTotalPoints?: number;
+  activeSprintVelocity?: VelocityMetrics | null;
+  activeSprintCapacity?: CapacityMetrics | null;
+  activeSprintWorkload?: WorkloadMetrics[];
+  activeSprintBottlenecks?: BottleneckMetrics[];
+  activeSprintCycleTimeDays?: number | null;
 }
 
 export interface SprintData {
@@ -182,8 +231,9 @@ export const SprintProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [user]);
 
-  const loadProjectDetail = useCallback(async (projectId: number) => {
-    setLoading(true);
+  const loadProjectDetail = useCallback(async (projectId: number, options?: { silent?: boolean }) => {
+    const silent = options?.silent === true;
+    if (!silent) setLoading(true);
     try {
       const res = await api.get<any>(`/projects/${projectId}/detail`);
       const data = res.data;
@@ -317,10 +367,13 @@ export const SprintProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     } catch (err) {
       console.error('Failed to load project details', err);
-      setSprint(null);
-      setMetrics(null);
+      // A silent refresh keeps the current board on screen if the request fails.
+      if (!silent) {
+        setSprint(null);
+        setMetrics(null);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -362,8 +415,25 @@ export const SprintProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateSubtaskStatus = async (subtaskId: number, newStatus: TaskStatus) => {
     try {
       await api.patch(`/tasks/${subtaskId}/status`, { status: newStatus });
+
+      // Apply the saved status locally so the board never unmounts or flickers.
+      const applyStatus = (task: Subtask): Subtask =>
+        task.id === subtaskId
+          ? { ...task, status: newStatus, isCompleted: newStatus === 'DONE', statusChangedAt: new Date().toISOString() }
+          : task;
+      setSprint(prev =>
+        prev ? { ...prev, subtasks: prev.subtasks.map(applyStatus) } : prev,
+      );
+      setAllProjectRequirements(prev =>
+        prev.map(requirement => ({
+          ...requirement,
+          tasks: requirement.tasks?.map(applyStatus),
+        })),
+      );
+
+      // Refresh metrics and sprint health in the background without the loading state.
       if (currentProject) {
-        await loadProjectDetail(currentProject.id);
+        await loadProjectDetail(currentProject.id, { silent: true });
       }
     } catch (err) {
       console.error('Failed to update subtask status', err);

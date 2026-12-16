@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useSprint } from '../context/SprintContext';
 import type { TaskStatus } from '../context/SprintContext';
@@ -23,6 +24,10 @@ import {
   ShieldCheck,
   Loader2,
   UserRound,
+  Activity,
+  Clock,
+  Gauge,
+  Timer,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -36,11 +41,69 @@ import {
   Bar,
   Cell,
   Legend,
+  ReferenceLine,
 } from 'recharts';
 import KanbanBoard from '../components/kanban/KanbanBoard';
 import { BacklogPdfUploadModal } from '../components/ai/BacklogPdfUploadModal';
 
 const DEFAULT_REQ_COLOR = '#e2560e';
+
+/** Small question mark that shows a short help text on hover or keyboard focus. */
+const InfoTip: React.FC<{ text: string; label: string }> = ({ text, label }) => {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [tip, setTip] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+
+  const show = () => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = 224;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    if (window.innerHeight - rect.bottom < 110 && rect.top > 110) {
+      setTip({ left, bottom: window.innerHeight - rect.top + 6 });
+    } else {
+      setTip({ left, top: rect.bottom + 6 });
+    }
+  };
+
+  useEffect(() => {
+    if (!tip) return;
+    const hide = () => setTip(null);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [tip]);
+
+  return (
+    <span className="inline-flex shrink-0">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label={label}
+        onMouseEnter={show}
+        onMouseLeave={() => setTip(null)}
+        onFocus={show}
+        onBlur={() => setTip(null)}
+        className="flex h-4 w-4 items-center justify-center rounded-full border border-line-strong bg-surface-2 text-[9px] font-bold leading-none text-ink-faint transition hover:border-brand hover:text-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+      >
+        ?
+      </button>
+      {tip &&
+        createPortal(
+          <span
+            role="tooltip"
+            className="pointer-events-none fixed z-[120] w-56 rounded-lg border border-line bg-surface px-3 py-2 text-left text-[10px] font-normal normal-case leading-relaxed tracking-normal text-ink-soft shadow-lg"
+            style={{ left: tip.left, top: tip.top, bottom: tip.bottom }}
+          >
+            {text}
+          </span>,
+          document.body,
+        )}
+    </span>
+  );
+};
 
 const ProjectCard: React.FC<{
   name: string;
@@ -291,21 +354,32 @@ export const Dashboard: React.FC = () => {
     const points = metrics?.burndownPoints ?? [];
     if (points.length === 0) return [];
     const total = metrics?.activeSprintTotalPoints ?? 0;
-    const lastIndex = Math.max(1, points.length - 1);
+    const start = metrics?.activeSprintStartDate ? new Date(`${metrics.activeSprintStartDate}T00:00:00`) : null;
+    const end = metrics?.activeSprintEndDate ? new Date(`${metrics.activeSprintEndDate}T00:00:00`) : null;
+    const dayMs = 24 * 60 * 60 * 1000;
+    // The ideal line uses the real sprint length so overdue days stay at zero.
+    const sprintDays = start && end ? Math.max(1, Math.round((end.getTime() - start.getTime()) / dayMs)) : Math.max(1, points.length - 1);
     const today = new Date();
     today.setHours(23, 59, 59, 999);
 
     return points.map((point, index) => {
-      const dayEnd = new Date(`${point.day}T00:00:00`);
-      const label = dayEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const isRecorded = dayEnd.getTime() <= today.getTime();
+      const dayStart = new Date(`${point.day}T00:00:00`);
+      const label = dayStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const elapsed = start ? Math.max(0, Math.round((dayStart.getTime() - start.getTime()) / dayMs)) : index;
+      const isRecorded = dayStart.getTime() <= today.getTime();
       return {
         day: label,
-        Ideal: Math.round(total - (total * index) / lastIndex),
+        Ideal: Math.max(0, Math.round(total - (total * elapsed) / sprintDays)),
         Actual: isRecorded ? point.remainingPoints : null,
       };
     });
   }, [metrics]);
+
+  const todayLabel = useMemo(() => new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), []);
+  const hasTodayMarker = burndownData.some(point => point.day === todayLabel);
+  const sprintEndLabel = metrics?.activeSprintEndDate
+    ? new Date(`${metrics.activeSprintEndDate}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    : 'the end date';
 
   const distributionData = useMemo(() => {
     if (!sprint) return [];
@@ -336,6 +410,57 @@ export const Dashboard: React.FC = () => {
       completionPct: totalPoints > 0 ? Math.round((donePoints / totalPoints) * 100) : 0,
     };
   }, [sprint]);
+
+  const velocityData = useMemo(
+    () =>
+      (metrics?.velocityPatterns ?? []).map((point, index) => {
+        const label = (point.sprintName || `Sprint ${index + 1}`).trim();
+        return {
+          name: label.length > 14 ? `${label.slice(0, 13)}…` : label,
+          Planned: point.plannedPoints ?? 0,
+          Completed: point.completedPoints ?? 0,
+        };
+      }),
+    [metrics],
+  );
+
+  const sprintVelocity = metrics?.activeSprintVelocity ?? null;
+  const sprintCapacity = metrics?.activeSprintCapacity ?? null;
+  const sprintWorkload = metrics?.activeSprintWorkload ?? [];
+  const sprintBottlenecks = metrics?.activeSprintBottlenecks ?? [];
+  const velocityPct =
+    sprintVelocity && sprintVelocity.plannedPoints > 0
+      ? Math.round((sprintVelocity.completedPoints / sprintVelocity.plannedPoints) * 100)
+      : 0;
+  const capacityPct =
+    sprintCapacity && sprintCapacity.totalCapacityPoints > 0
+      ? Math.round((sprintCapacity.plannedPoints / sprintCapacity.totalCapacityPoints) * 100)
+      : 0;
+
+  const sprintTime = useMemo(() => {
+    const start = metrics?.activeSprintStartDate;
+    const end = metrics?.activeSprintEndDate;
+    if (!start || !end) return null;
+    const dayMs = 24 * 60 * 60 * 1000;
+    const startDate = new Date(`${start}T00:00:00`);
+    const endDate = new Date(`${end}T23:59:59`);
+    const rawDays = (endDate.getTime() - Date.now()) / dayMs;
+    return {
+      daysLeft: rawDays <= 0 ? 0 : Math.ceil(rawDays),
+      overdueDays: rawDays < 0 ? Math.ceil(-rawDays) : 0,
+      totalDays: Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / dayMs)),
+    };
+  }, [metrics]);
+
+  const cycleTimeLabel = useMemo(() => {
+    const days = metrics?.activeSprintCycleTimeDays;
+    if (days === null || days === undefined) return null;
+    if (days < 1) {
+      const hours = days * 24;
+      return hours < 1 ? `${Math.max(1, Math.round(hours * 60))} min` : `${hours.toFixed(1)} h`;
+    }
+    return `${days.toFixed(1)} d`;
+  }, [metrics]);
 
   useEffect(() => {
     if (allProjectRequirements.length > 0) {
@@ -969,12 +1094,98 @@ export const Dashboard: React.FC = () => {
             <div className="space-y-5">
               {sprint ? (
                 <>
-                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                    <section className="card p-5">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <section className="card p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="label-xs flex items-center gap-1.5">
+                          <Activity size={13} className="text-brand" />
+                          Velocity
+                        </span>
+                        <InfoTip
+                          label="About velocity"
+                          text="Completed story points compared with the points planned for the active sprint."
+                        />
+                      </div>
+                      <p className="mt-2 font-display text-2xl font-semibold text-ink tnum">
+                        {sprintVelocity?.completedPoints ?? 0}
+                        <span className="ml-1 text-xs font-medium text-ink-faint">/ {sprintVelocity?.plannedPoints ?? 0} SP</span>
+                      </p>
+                      <p className="mt-1 text-[10px] text-ink-faint tnum">{velocityPct}% of planned scope is done.</p>
+                    </section>
+
+                    <section className="card p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="label-xs flex items-center gap-1.5">
+                          <Gauge size={13} className="text-leaf" />
+                          Team capacity
+                        </span>
+                        <InfoTip
+                          label="About team capacity"
+                          text="Planned sprint points compared with the total story point capacity of all project members."
+                        />
+                      </div>
+                      <p className="mt-2 font-display text-2xl font-semibold text-ink tnum">
+                        {sprintCapacity?.plannedPoints ?? 0}
+                        <span className="ml-1 text-xs font-medium text-ink-faint">/ {sprintCapacity?.totalCapacityPoints ?? 0} SP</span>
+                      </p>
+                      <p className={`mt-1 text-[10px] tnum ${sprintCapacity?.overloaded ? 'text-danger' : 'text-ink-faint'}`}>
+                        {sprintCapacity?.overloaded
+                          ? `Over capacity by ${Math.max(0, (sprintCapacity.plannedPoints || 0) - (sprintCapacity.totalCapacityPoints || 0))} SP.`
+                          : `${capacityPct}% of the team capacity is planned.`}
+                      </p>
+                    </section>
+
+                    <section className="card p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="label-xs flex items-center gap-1.5">
+                          <Clock size={13} className="text-brand" />
+                          Cycle time
+                        </span>
+                        <InfoTip
+                          label="About cycle time"
+                          text="Average time from when work starts (In progress) until a task is Done, based on recorded status changes in this sprint."
+                        />
+                      </div>
+                      <p className="mt-2 font-display text-2xl font-semibold text-ink tnum">{cycleTimeLabel ?? '—'}</p>
+                      <p className="mt-1 text-[10px] text-ink-faint">
+                        {cycleTimeLabel ? 'Average time from In progress to Done.' : 'Complete a task to start measuring.'}
+                      </p>
+                    </section>
+
+                    <section className="card p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="label-xs flex items-center gap-1.5">
+                          <Timer size={13} className="text-leaf" />
+                          Sprint time
+                        </span>
+                        <InfoTip
+                          label="About sprint time"
+                          text="Days left until the sprint end date. If the sprint stays active after its end date, the burndown continues through today."
+                        />
+                      </div>
+                      <p className={`mt-2 font-display text-2xl font-semibold tnum ${sprintTime?.overdueDays ? 'text-danger' : 'text-ink'}`}>
+                        {sprintTime?.overdueDays ? 'Overdue' : `${sprintTime?.daysLeft ?? 0} d`}
+                      </p>
+                      <p className="mt-1 text-[10px] text-ink-faint tnum">
+                        {sprintTime
+                          ? sprintTime.overdueDays
+                            ? `${sprintTime.overdueDays} day${sprintTime.overdueDays === 1 ? '' : 's'} past the end date.`
+                            : `Days left of a ${sprintTime.totalDays}-day sprint.`
+                          : 'No sprint dates set.'}
+                      </p>
+                    </section>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+                    <section className="card p-5 lg:col-span-2">
                       <div className="mb-3 flex items-center justify-between">
                         <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
                           <TrendingDown size={16} className="text-brand" />
                           Burndown
+                          <InfoTip
+                            label="About burndown"
+                            text="Shows how much work is left in the active sprint day by day. The solid line replays real task status changes. The dashed line is the ideal straight path to zero on the end date."
+                          />
                         </h3>
                         <span className="text-[10px] text-ink-faint">Remaining story points</span>
                       </div>
@@ -993,6 +1204,14 @@ export const Dashboard: React.FC = () => {
                               <YAxis stroke={chartAxis} fontSize={10} tickLine={false} allowDecimals={false} />
                               <Tooltip contentStyle={chartTooltip} />
                               <Legend wrapperStyle={{ fontSize: '11px' }} />
+                              {hasTodayMarker && (
+                                <ReferenceLine
+                                  x={todayLabel}
+                                  stroke={leafLine}
+                                  strokeDasharray="2 4"
+                                  label={{ value: 'Today', position: 'insideTopRight', fontSize: 9, fill: chartAxis }}
+                                />
+                              )}
                               <Area
                                 name="Ideal"
                                 type="linear"
@@ -1020,8 +1239,9 @@ export const Dashboard: React.FC = () => {
                         )}
                       </div>
                       <p className="mt-2 text-[10px] leading-relaxed text-ink-faint">
-                        The remaining line is replayed from recorded task status changes; the dashed line is the ideal
-                        straight burn from {metrics?.activeSprintTotalPoints ?? 0} points.
+                        The solid line replays recorded task status changes and continues through today while the sprint
+                        is active. The dashed line is the ideal straight burn from {metrics?.activeSprintTotalPoints ?? 0}{' '}
+                        points to zero on {sprintEndLabel}.
                       </p>
                     </section>
 
@@ -1030,6 +1250,10 @@ export const Dashboard: React.FC = () => {
                         <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
                           <BarChart4 size={16} className="text-leaf" />
                           Points by column
+                          <InfoTip
+                            label="About points by column"
+                            text="Story points in each board column for the active sprint. It shows where the sprint work is right now."
+                          />
                         </h3>
                         <span className="text-[10px] text-ink-faint">Story points</span>
                       </div>
@@ -1053,7 +1277,13 @@ export const Dashboard: React.FC = () => {
 
                   <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
                     <section className="card flex flex-col items-center p-5 text-center">
-                      <h4 className="label-xs">Sprint health</h4>
+                      <h4 className="label-xs flex items-center gap-1.5">
+                        Sprint health
+                        <InfoTip
+                          label="About sprint health"
+                          text="A score from 0 to 100 for the active sprint. It combines velocity (40%), workload balance (30%) and timing against the remaining work (30%)."
+                        />
+                      </h4>
 
                       <div className="relative mt-4 h-36 w-36">
                         <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90">
@@ -1095,9 +1325,60 @@ export const Dashboard: React.FC = () => {
                     </section>
 
                     <section className="card p-5 lg:col-span-2">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                          <Activity size={16} className="text-leaf" />
+                          Velocity trend
+                          <InfoTip
+                            label="About velocity trend"
+                            text="Planned and completed story points for the most recent sprints. Use it to see how the team pace changes over time."
+                          />
+                        </h3>
+                        <span className="text-[10px] text-ink-faint">Story points per sprint</span>
+                      </div>
+                      <div className="h-60">
+                        {velocityData.length > 0 ? (
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={velocityData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} vertical={false} />
+                              <XAxis dataKey="name" stroke={chartAxis} fontSize={10} tickLine={false} />
+                              <YAxis stroke={chartAxis} fontSize={10} tickLine={false} allowDecimals={false} />
+                              <Tooltip contentStyle={chartTooltip} />
+                              <Legend wrapperStyle={{ fontSize: '11px' }} />
+                              <Bar
+                                dataKey="Planned"
+                                name="Planned"
+                                fill={isDark ? '#5b5247' : '#d8cdbb'}
+                                radius={[5, 5, 0, 0]}
+                                maxBarSize={36}
+                              />
+                              <Bar
+                                dataKey="Completed"
+                                name="Completed"
+                                fill={leafLine}
+                                radius={[5, 5, 0, 0]}
+                                maxBarSize={36}
+                              />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        ) : (
+                          <div className="flex h-full items-center justify-center text-xs italic text-ink-faint">
+                            No sprint history yet.
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+                    <section className="card p-5">
                       <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
                         <BarChart4 size={16} className="text-brand" />
                         Progress
+                        <InfoTip
+                          label="About progress"
+                          text="Task counts per status and the share of story points that are Done in the active sprint."
+                        />
                       </h3>
 
                       <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
@@ -1130,6 +1411,98 @@ export const Dashboard: React.FC = () => {
                           {sprintProgress.completionPct}% complete across {sprintProgress.totalTasks} tasks.
                         </p>
                       </div>
+                    </section>
+
+                    <section className="card p-5">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                          <Users size={16} className="text-leaf" />
+                          Workload balance
+                          <InfoTip
+                            label="About workload balance"
+                            text="Story points assigned to each project member in the active sprint compared with their capacity."
+                          />
+                        </h3>
+                      </div>
+                      {sprintWorkload.length > 0 ? (
+                        <div className="space-y-3">
+                          {sprintWorkload.map(member => {
+                            const pct =
+                              member.capacityPoints > 0
+                                ? Math.round((member.assignedPoints / member.capacityPoints) * 100)
+                                : member.assignedPoints > 0
+                                  ? 100
+                                  : 0;
+                            return (
+                              <div key={member.userId}>
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="truncate font-medium text-ink">{member.fullName}</span>
+                                  <span className={`shrink-0 tnum ${member.overCapacity ? 'font-semibold text-danger' : 'text-ink-faint'}`}>
+                                    {member.assignedPoints}/{member.capacityPoints} SP
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-paper-2">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-500 ${
+                                      member.overCapacity ? 'bg-danger' : pct > 80 ? 'bg-brand' : 'bg-leaf'
+                                    }`}
+                                    style={{ width: `${Math.min(100, pct)}%` }}
+                                  />
+                                </div>
+                                <p className="mt-1 text-[10px] text-ink-faint tnum">
+                                  {member.overCapacity
+                                    ? `Over capacity by ${Math.max(0, member.assignedPoints - member.capacityPoints)} SP.`
+                                    : `${member.remainingPoints} SP still open · ${pct}% loaded.`}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="flex min-h-[120px] items-center justify-center text-xs italic text-ink-faint">
+                          No workload data yet.
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="card p-5">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                          <AlertTriangle size={16} className="text-brand" />
+                          Bottlenecks
+                          <InfoTip
+                            label="About bottlenecks"
+                            text="Tasks that stay In progress longer than the review threshold. Long waits show blocked or oversized work."
+                          />
+                        </h3>
+                      </div>
+                      {sprintBottlenecks.length > 0 ? (
+                        <div className="space-y-2">
+                          {sprintBottlenecks.map(item => (
+                            <div
+                              key={item.taskId}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-[11px] font-medium text-ink">{item.title}</p>
+                                <p className="text-[10px] text-ink-faint">In progress · threshold {item.thresholdHours} h</p>
+                              </div>
+                              <span className="shrink-0 rounded border border-brand/25 bg-brand-soft px-1.5 py-0.5 text-[10px] font-bold text-brand tnum">
+                                {item.hoursInCurrentStatus >= 24
+                                  ? `${(item.hoursInCurrentStatus / 24).toFixed(1)} d`
+                                  : `${Math.round(item.hoursInCurrentStatus)} h`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex min-h-[120px] flex-col items-center justify-center text-center">
+                          <p className="text-xs text-ink-soft">No bottlenecks</p>
+                          <p className="mt-1 max-w-[220px] text-[10px] text-ink-faint">
+                            No task sits In progress longer than the review threshold.
+                          </p>
+                        </div>
+                      )}
                     </section>
                   </div>
                 </>

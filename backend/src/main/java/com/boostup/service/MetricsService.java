@@ -191,10 +191,16 @@ public class MetricsService {
             }
         }
 
-        LocalDate start = activeSprint.getStartDate();
-        LocalDate end = activeSprint.getEndDate();
+        LocalDate today = LocalDate.now();
+        LocalDate start = activeSprint.getStartDate() == null ? today : activeSprint.getStartDate();
+        LocalDate end = activeSprint.getEndDate() == null || activeSprint.getEndDate().isBefore(start)
+                ? start
+                : activeSprint.getEndDate();
+        // An active sprint keeps burning down past its planned end: replay through today
+        // so late status changes still show on the chart instead of freezing at the end date.
+        LocalDate rangeEnd = end.isAfter(today) ? end : today;
         LocalDate current = start;
-        while (!current.isAfter(end)) {
+        while (!current.isAfter(rangeEnd)) {
             LocalDate dateCopy = current;
             int remaining = activeTasks.stream()
                     .filter(task -> statusOn(task, historiesByTask.get(task.getId()), dateCopy) != Task.TaskStatus.DONE)
@@ -217,12 +223,61 @@ public class MetricsService {
         metrics.put("activeSprintStartDate", start.toString());
         metrics.put("activeSprintEndDate", end.toString());
         metrics.put("activeSprintTotalPoints", totalPoints);
+
+        // Agile delivery signals for the active sprint, all read from stored data.
+        metrics.put("activeSprintVelocity", getVelocity(activeSprint.getSprintId()));
+        metrics.put("activeSprintCapacity", getCapacity(activeSprint.getSprintId()));
+        metrics.put("activeSprintWorkload", getWorkload(activeSprint.getSprintId()));
+        metrics.put("activeSprintBottlenecks", getBottlenecks(activeSprint.getSprintId()));
+        metrics.put("activeSprintCycleTimeDays", averageCycleTimeDays(activeTasks, historiesByTask));
         return metrics;
+    }
+
+    /** Average time from entering IN_PROGRESS to reaching DONE, over the latest done cycle of each task. */
+    private Double averageCycleTimeDays(List<Task> tasks, Map<Long, List<TaskStatusHistory>> historiesByTask) {
+        List<Double> cycleDays = new ArrayList<>();
+        for (Task task : tasks) {
+            List<TaskStatusHistory> history = historiesByTask.get(task.getId());
+            if (history == null || history.isEmpty()) {
+                continue;
+            }
+            LocalDateTime startedAt = null;
+            Double lastCycleHours = null;
+            for (TaskStatusHistory entry : history) {
+                if (entry.getChangedAt() == null) {
+                    continue;
+                }
+                if (entry.getToStatus() == Task.TaskStatus.IN_PROGRESS) {
+                    if (startedAt == null) {
+                        startedAt = entry.getChangedAt();
+                    }
+                } else if (entry.getToStatus() == Task.TaskStatus.DONE) {
+                    if (startedAt != null) {
+                        lastCycleHours = Duration.between(startedAt, entry.getChangedAt()).toMinutes() / 60.0;
+                    }
+                    startedAt = null;
+                } else {
+                    startedAt = null;
+                }
+            }
+            if (lastCycleHours != null) {
+                cycleDays.add(lastCycleHours / 24.0);
+            }
+        }
+        if (cycleDays.isEmpty()) {
+            return null;
+        }
+        double average = cycleDays.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+        return Math.round(average * 100.0) / 100.0;
     }
 
     /** Status of a task at the end of a given day, derived from its recorded transitions. */
     private Task.TaskStatus statusOn(Task task, List<TaskStatusHistory> history, LocalDate day) {
         if (history == null || history.isEmpty()) {
+            // No transitions were recorded: the task held its current status from statusChangedAt on.
+            if (task.getStatusChangedAt() != null && task.getStatusChangedAt().toLocalDate().isAfter(day)) {
+                return Task.TaskStatus.TODO;
+            }
             return task.getStatus();
         }
         Task.TaskStatus status = history.get(0).getFromStatus() == null
