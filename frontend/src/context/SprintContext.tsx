@@ -89,6 +89,22 @@ export interface SprintData {
   sprintStatus: 'PLANNED' | 'ACTIVE' | 'DONE';
 }
 
+export interface TaskAssignmentResult {
+  task: {
+    id: number;
+    assignee?: {
+      id: number;
+      email: string;
+      fullName: string;
+      capacityPoints?: number | null;
+    } | null;
+  } | null;
+  overAssigned: boolean;
+  currentSprintWorkload: number;
+  capacityPoints: number;
+  warning: string | null;
+}
+
 interface SprintContextType {
   projects: Project[];
   ownedProjects: Project[];
@@ -102,6 +118,7 @@ interface SprintContextType {
   allProjectRequirements: Requirement[];
   refreshData: () => Promise<void>;
   updateSubtaskStatus: (subtaskId: number, newStatus: TaskStatus) => Promise<void>;
+  assignSubtask: (subtaskId: number, assigneeId: number | null) => Promise<TaskAssignmentResult>;
   addNewRequirement: (title: string, description: string, color: string) => Promise<void>;
   addNewSubtask: (requirementId: number, title: string, storyPoints: number, assigneeId?: number | null) => Promise<void>;
   createNewSprint: (
@@ -354,6 +371,50 @@ export const SprintProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  const assignSubtask = async (subtaskId: number, assigneeId: number | null) => {
+    try {
+      const res = await api.post<TaskAssignmentResult>(`/tasks/${subtaskId}/assign`, { assigneeId });
+      const rawAssignee = res.data.task?.assignee ?? null;
+      const nextAssignee: User | null = rawAssignee
+        ? {
+            id: rawAssignee.id,
+            email: rawAssignee.email,
+            fullName: rawAssignee.fullName,
+            role: rawAssignee.id === currentProject?.owner?.id ? 'OWNER' : 'MEMBER',
+            capacityPoints: rawAssignee.capacityPoints ?? 0,
+          }
+        : null;
+
+      // Update the loaded board and backlog locally so the card avatar changes at once.
+      setSprint(prev =>
+        prev
+          ? {
+              ...prev,
+              subtasks: prev.subtasks.map(task =>
+                task.id === subtaskId
+                  ? { ...task, assigneeId: nextAssignee ? nextAssignee.id : null, assignee: nextAssignee }
+                  : task,
+              ),
+            }
+          : prev,
+      );
+      setAllProjectRequirements(prev =>
+        prev.map(requirement => ({
+          ...requirement,
+          tasks: requirement.tasks?.map(task =>
+            task.id === subtaskId
+              ? { ...task, assigneeId: nextAssignee ? nextAssignee.id : null, assignee: nextAssignee }
+              : task,
+          ),
+        })),
+      );
+      return res.data;
+    } catch (err) {
+      console.error('Failed to assign subtask', err);
+      throw err;
+    }
+  };
+
   const addNewRequirement = async (title: string, description: string, color: string) => {
     if (!currentProject) return;
     try {
@@ -481,6 +542,7 @@ export const SprintProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       allProjectRequirements,
       refreshData,
       updateSubtaskStatus,
+      assignSubtask,
       addNewRequirement,
       addNewSubtask,
       createNewSprint,

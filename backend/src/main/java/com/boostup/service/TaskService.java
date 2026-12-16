@@ -82,6 +82,7 @@ public class TaskService {
         if (dto.getAssigneeId() != null) {
             User assignee = userRepository.findById(dto.getAssigneeId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+            requireProjectMember(assignee, requirement.getProject());
             task.setAssignee(assignee);
         }
 
@@ -141,12 +142,19 @@ public class TaskService {
 
     public TaskAssignmentResponseDTO assignTask(Long id, TaskAssignmentDTO dto) {
         Task task = getTaskById(id);
-        authorizationService.requireProjectEditor(projectOf(task).getId());
+        Projet project = projectOf(task);
+        authorizationService.requireProjectEditor(project.getId());
+
+        // A null assignee clears the assignment, like Jira.
         if (dto.getAssigneeId() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assigneeId is required");
+            task.setAssignee(null);
+            Task savedTask = taskRepository.save(task);
+            return new TaskAssignmentResponseDTO(savedTask, false, 0, 0, null);
         }
+
         User assignee = userRepository.findById(dto.getAssigneeId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        requireProjectMember(assignee, project);
 
         task.setAssignee(assignee);
         Task savedTask = taskRepository.save(task);
@@ -199,9 +207,23 @@ public class TaskService {
         if (dto.getAssigneeId() != null) {
             User assignee = userRepository.findById(dto.getAssigneeId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+            requireProjectMember(assignee, requirement.getProject());
             task.setAssignee(assignee);
         } else {
             task.setAssignee(null);
+        }
+    }
+
+    /** Only the project owner and invited collaborators can be assigned work. */
+    private void requireProjectMember(User assignee, Projet project) {
+        if (project == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Task is not attached to a project");
+        }
+        boolean isOwner = project.getOwner() != null && project.getOwner().getId() == assignee.getId();
+        boolean isMember = project.getMembers() != null
+                && project.getMembers().stream().anyMatch(member -> member.getId() == assignee.getId());
+        if (!isOwner && !isMember) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assignee must be a member of this project");
         }
     }
 

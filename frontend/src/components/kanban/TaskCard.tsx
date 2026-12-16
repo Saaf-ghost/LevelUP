@@ -4,14 +4,16 @@ import { CSS } from '@dnd-kit/utilities';
 import { Clock, AlertCircle } from 'lucide-react';
 import { type Subtask, useSprint } from '../../context/SprintContext';
 import clsx from 'clsx';
+import AssigneePicker from './AssigneePicker';
 
 interface Props {
   task: Subtask;
   isOverlay?: boolean;
+  onAssign?: (taskId: number, assigneeId: number | null) => Promise<void> | void;
 }
 
-const TaskCard: React.FC<Props> = ({ task, isOverlay }) => {
-  const { sprint } = useSprint();
+const TaskCard: React.FC<Props> = ({ task, isOverlay, onAssign }) => {
+  const { sprint, members } = useSprint();
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: task.id,
     data: { type: 'Task', task },
@@ -29,7 +31,6 @@ const TaskCard: React.FC<Props> = ({ task, isOverlay }) => {
 
   const isStalled = task.status !== 'DONE' && hoursInColumn > 48;
   const requirement = sprint?.requirements.find(item => item.id === task.requirementId);
-  const assignee = task.assignee;
 
   if (isDragging && !isOverlay) {
     return (
@@ -96,21 +97,13 @@ const TaskCard: React.FC<Props> = ({ task, isOverlay }) => {
           <span className="text-[10px] font-medium text-ink-faint tnum">{task.estimatedHours}h est.</span>
         </div>
 
-        {assignee ? (
-          <span
-            className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-brand to-[#f6b544] text-[9px] font-bold uppercase text-white"
-            title={assignee.fullName}
-          >
-            {assignee.fullName.charAt(0)}
-          </span>
-        ) : (
-          <span
-            className="flex h-5 w-5 items-center justify-center rounded-full border border-dashed border-line-strong text-[9px] text-ink-faint"
-            title="Unassigned"
-          >
-            –
-          </span>
-        )}
+        <AssigneePicker
+          taskId={task.id}
+          assignee={task.assignee ?? null}
+          members={members}
+          disabled={isOverlay}
+          onAssign={onAssign}
+        />
       </div>
     </article>
   );

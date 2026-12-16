@@ -7,6 +7,7 @@ import TaskCard from './TaskCard';
 interface Props {
   id: TaskStatus;
   tasks: Subtask[];
+  onAssign?: (taskId: number, assigneeId: number | null) => Promise<void> | void;
 }
 
 const COLUMN_META: Record<TaskStatus, { label: string; dot: string; chip: string }> = {
@@ -15,7 +16,7 @@ const COLUMN_META: Record<TaskStatus, { label: string; dot: string; chip: string
   DONE: { label: 'Done', dot: 'bg-leaf', chip: 'border-leaf/30 bg-leaf-soft text-leaf' },
 };
 
-const KanbanColumn: React.FC<Props> = ({ id, tasks }) => {
+const KanbanColumn: React.FC<Props> = ({ id, tasks, onAssign }) => {
   const { setNodeRef, isOver } = useDroppable({
     id,
     data: { type: 'Column', columnId: id },
@@ -49,7 +50,7 @@ const KanbanColumn: React.FC<Props> = ({ id, tasks }) => {
       <div ref={setNodeRef} className="flex max-h-[62vh] flex-1 flex-col gap-2 overflow-y-auto p-2.5">
         <SortableContext items={tasks.map(task => task.id)} strategy={verticalListSortingStrategy}>
           {tasks.map(task => (
-            <TaskCard key={task.id} task={task} />
+            <TaskCard key={task.id} task={task} onAssign={onAssign} />
           ))}
         </SortableContext>
 

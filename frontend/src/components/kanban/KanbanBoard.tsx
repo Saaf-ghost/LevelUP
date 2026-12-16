@@ -17,7 +17,7 @@ import {
 } from '@dnd-kit/sortable';
 import type { Subtask, TaskStatus } from '../../context/SprintContext';
 import { useSprint } from '../../context/SprintContext';
-import { LayoutTemplate, ListChecks, RotateCcw, AlertCircle } from 'lucide-react';
+import { LayoutTemplate, ListChecks, RotateCcw, AlertCircle, X } from 'lucide-react';
 import KanbanColumn from './KanbanColumn';
 import TaskCard from './TaskCard';
 import RequirementsPanel from './RequirementsPanel';
@@ -25,11 +25,12 @@ import RequirementsPanel from './RequirementsPanel';
 const COLUMNS: TaskStatus[] = ['TODO', 'IN_PROGRESS', 'DONE'];
 
 const KanbanBoard: React.FC = () => {
-  const { sprint, loading, updateSubtaskStatus, refreshData } = useSprint();
+  const { sprint, loading, updateSubtaskStatus, assignSubtask, refreshData } = useSprint();
   const [tasks, setTasks] = useState<Subtask[]>([]);
   const [activeTask, setActiveTask] = useState<Subtask | null>(null);
   const [isReqPanelOpen, setIsReqPanelOpen] = useState(false);
   const [moveError, setMoveError] = useState('');
+  const [assignNotice, setAssignNotice] = useState<{ text: string; tone: 'warning' | 'error' } | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -78,6 +79,21 @@ const KanbanBoard: React.FC = () => {
         const next = [...prev];
         next[activeIndex] = { ...next[activeIndex], status: over.id as TaskStatus };
         return next;
+      });
+    }
+  };
+
+  const handleAssign = async (taskId: number, assigneeId: number | null) => {
+    setAssignNotice(null);
+    try {
+      const result = await assignSubtask(taskId, assigneeId);
+      if (result.warning) {
+        setAssignNotice({ text: result.warning.replace(/^Warning:\s*/i, ''), tone: 'warning' });
+      }
+    } catch (err: any) {
+      setAssignNotice({
+        text: err?.response?.data?.message || 'Could not update the assignee. Try again.',
+        tone: 'error',
       });
     }
   };
@@ -163,6 +179,28 @@ const KanbanBoard: React.FC = () => {
         </div>
       )}
 
+      {assignNotice && (
+        <div
+          className={`mb-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+            assignNotice.tone === 'warning'
+              ? 'border-brand/30 bg-brand-soft text-brand'
+              : 'border-danger/30 bg-danger-soft text-danger'
+          }`}
+          role="status"
+        >
+          <AlertCircle size={14} className="shrink-0" />
+          <span className="flex-1">{assignNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setAssignNotice(null)}
+            aria-label="Dismiss message"
+            className="rounded p-0.5 opacity-70 transition hover:opacity-100"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
       {isReqPanelOpen && <RequirementsPanel tasks={tasks} />}
 
       <DndContext
@@ -175,7 +213,12 @@ const KanbanBoard: React.FC = () => {
         <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-3">
           <SortableContext items={COLUMNS} strategy={horizontalListSortingStrategy}>
             {COLUMNS.map(column => (
-              <KanbanColumn key={column} id={column} tasks={getTasksByColumn(column)} />
+              <KanbanColumn
+                key={column}
+                id={column}
+                tasks={getTasksByColumn(column)}
+                onAssign={handleAssign}
+              />
             ))}
           </SortableContext>
         </div>
