@@ -66,6 +66,9 @@ pnpm-debug.log*
 BACKLOG.md
 AGENTS.md
 
+# ---------- Local review artifacts ----------
+screenshots/
+
 # ---------- OS / tooling junk ----------
 .DS_Store
 Thumbs.db
