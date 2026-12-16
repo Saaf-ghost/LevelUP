@@ -105,12 +105,12 @@ const Header: React.FC = () => {
             <div className="hidden items-center gap-2.5 rounded-lg border border-line bg-surface-2 px-2.5 py-1 md:flex">
               <div className="relative flex h-8 w-8 items-center justify-center">
                 <PieChart width={32} height={32}>
-                  <Pie data={timeData} cx={15} cy={15} innerRadius={10} outerRadius={14} startAngle={90} endAngle={-270} dataKey="value" stroke="none" isAnimationActive={false}>
+                  <Pie data={timeData} cx={16} cy={16} innerRadius={10} outerRadius={14} startAngle={90} endAngle={-270} dataKey="value" stroke="none" isAnimationActive={false}>
                     <Cell fill={timeColor} />
                     <Cell fill={trackColor} />
                   </Pie>
                 </PieChart>
-                <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold tnum" style={{ color: timeColor }}>
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[9px] font-bold leading-none tnum" style={{ color: timeColor }}>
                   {daysLeft}d
                 </span>
               </div>
@@ -123,12 +123,12 @@ const Header: React.FC = () => {
             <div className="hidden items-center gap-2.5 rounded-lg border border-line bg-surface-2 px-2.5 py-1 md:flex">
               <div className="relative flex h-8 w-8 items-center justify-center">
                 <PieChart width={32} height={32}>
-                  <Pie data={healthData} cx={15} cy={15} innerRadius={10} outerRadius={14} startAngle={90} endAngle={-270} dataKey="value" stroke="none" isAnimationActive={false}>
+                  <Pie data={healthData} cx={16} cy={16} innerRadius={10} outerRadius={14} startAngle={90} endAngle={-270} dataKey="value" stroke="none" isAnimationActive={false}>
                     <Cell fill={healthScore === null ? trackColor : healthColor} />
                     <Cell fill={trackColor} />
                   </Pie>
                 </PieChart>
-                <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold tnum" style={{ color: healthScore === null ? '#8b8275' : healthColor }}>
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[9px] font-bold leading-none tnum" style={{ color: healthScore === null ? '#8b8275' : healthColor }}>
                   {healthScore === null ? '—' : healthScore}
                 </span>
               </div>
