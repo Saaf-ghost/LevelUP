@@ -1,6 +1,11 @@
 from functools import lru_cache
+from pathlib import Path
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+AI_SERVICE_DIR = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = AI_SERVICE_DIR.parent
 
 
 class Settings(BaseSettings):
@@ -29,7 +34,7 @@ class Settings(BaseSettings):
 
     # Ollama Local LLM Settings
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3:latest"
+    ollama_model: str = "llama3.2:latest"
     ollama_timeout_seconds: float = 300.0
 
     # PDF & OCR Thresholds
@@ -43,7 +48,9 @@ class Settings(BaseSettings):
     max_job_retries: int = 3
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Project-root .env first, then ai-service/.env (which wins when both exist).
+        # Absolute paths so the values are read no matter which directory uvicorn starts in.
+        env_file=(str(PROJECT_ROOT / ".env"), str(AI_SERVICE_DIR / ".env")),
         env_file_encoding="utf-8",
         env_prefix="AI_SERVICE_",
         case_sensitive=False,

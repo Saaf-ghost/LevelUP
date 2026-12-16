@@ -59,8 +59,9 @@ async def decompose_prd(text: str) -> BacklogDecompositionResult:
     settings = get_settings()
     endpoint = f"{settings.ollama_base_url.rstrip('/')}/api/generate"
 
-    # Truncate text if excessively long to fit local context window safely
-    max_context_chars = 32000
+    # Leave room in the context window for the generated backlog JSON.
+    context_tokens = 8192
+    max_context_chars = 12000
     cleaned_text = text[:max_context_chars]
 
     user_prompt = (
@@ -73,25 +74,63 @@ async def decompose_prd(text: str) -> BacklogDecompositionResult:
         "model": settings.ollama_model,
         "prompt": f"{SYSTEM_PROMPT}\n\n{user_prompt}",
         "format": "json",
-        "stream": False,
+        "stream": True,
         "options": {
             "temperature": 0.2,
             "top_p": 0.9,
-            "num_ctx": 8192,
+            "num_ctx": context_tokens,
+            "num_predict": 3072,
         },
     }
 
     logger.info(f"Sending decomposition prompt to Ollama ({settings.ollama_model}) at {endpoint}...")
-    async with httpx.AsyncClient(timeout=settings.ollama_timeout_seconds) as client:
+
+    # Stream the tokens instead of waiting for one blocking JSON body.
+    # CPU-only inference on a 3B model is slow, and a non-streaming request is
+    # aborted by Ollama after a few minutes with a bare HTTP 500.
+    collected: list[str] = []
+    timeout = httpx.Timeout(settings.ollama_timeout_seconds, connect=10.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
         try:
-            response = await client.post(endpoint, json=payload)
-            response.raise_for_status()
+            async with client.stream("POST", endpoint, json=payload) as response:
+                if response.status_code == 404:
+                    # Ollama answers 404 when the requested model is not pulled locally.
+                    await response.aread()
+                    try:
+                        ollama_error = response.json().get("error", "")
+                    except Exception:
+                        ollama_error = response.text[:200]
+                    raise RuntimeError(
+                        f"Ollama model '{settings.ollama_model}' is not available at "
+                        f"{settings.ollama_base_url} (HTTP 404: {ollama_error or 'model not found'}). "
+                        f"Run 'ollama pull {settings.ollama_model}' or set "
+                        f"AI_SERVICE_OLLAMA_MODEL to an installed model (see 'ollama list')."
+                    )
+                if response.status_code >= 400:
+                    await response.aread()
+                    raise RuntimeError(
+                        f"Ollama inference error: HTTP {response.status_code} from {endpoint}: "
+                        f"{response.text[:300]}"
+                    )
+
+                async for line in response.aiter_lines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("error"):
+                        raise RuntimeError(f"Ollama inference error: {event['error']}")
+                    collected.append(event.get("response", ""))
+                    if event.get("done"):
+                        break
         except httpx.HTTPError as exc:
             logger.error(f"Failed to communicate with Ollama at {endpoint}: {exc}")
             raise RuntimeError(f"Ollama inference error: {exc}") from exc
 
-    raw_data = response.json()
-    model_response_str = raw_data.get("response", "").strip()
+    model_response_str = "".join(collected).strip()
 
     if not model_response_str:
         raise ValueError("Ollama returned an empty response body.")
