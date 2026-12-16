@@ -250,7 +250,7 @@ const Settings: React.FC = () => {
     if (!profile?.createdAt) return null;
     const date = new Date(profile.createdAt);
     if (Number.isNaN(date.getTime())) return null;
-    return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   }, [profile?.createdAt]);
 
   /* ---------------- Security ---------------- */

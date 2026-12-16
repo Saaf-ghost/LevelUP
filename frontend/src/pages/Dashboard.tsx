@@ -297,7 +297,7 @@ export const Dashboard: React.FC = () => {
 
     return points.map((point, index) => {
       const dayEnd = new Date(`${point.day}T00:00:00`);
-      const label = dayEnd.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const label = dayEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       const isRecorded = dayEnd.getTime() <= today.getTime();
       return {
         day: label,
