@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useSprint } from '../../context/SprintContext';
 import { useTheme } from '../../context/ThemeContext';
 import ThemeToggle from './ThemeToggle';
+import NotificationBell from './NotificationBell';
 import { computeSprintTime } from '../../services/sprintTime';
 
 const Header: React.FC = () => {
@@ -137,6 +138,8 @@ const Header: React.FC = () => {
             </div>
           </>
         )}
+
+        <NotificationBell />
 
         <ThemeToggle />
 
