@@ -122,7 +122,8 @@ class AuthControllerTests {
     @Test
     void protectedApiRejectsMissingToken() throws Exception {
         mockMvc.perform(get("/api/projects"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("Authentication is required"));
     }
 
     @Test
