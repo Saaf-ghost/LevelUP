@@ -1,6 +1,7 @@
 package com.boostup.service;
 
 import com.boostup.dto.SprintRequestDTO;
+import com.boostup.model.Notification;
 import com.boostup.model.Projet;
 import com.boostup.model.Requirement;
 import com.boostup.model.Sprint;
@@ -28,19 +29,22 @@ public class SprintService {
     private final RequirementRepository requirementRepository;
     private final TaskStatusHistoryRepository taskStatusHistoryRepository;
     private final AuthorizationService authorizationService;
+    private final NotificationService notificationService;
 
     public SprintService(
             SprintRepository sprintRepository,
             ProjetRepository projetRepository,
             RequirementRepository requirementRepository,
             TaskStatusHistoryRepository taskStatusHistoryRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            NotificationService notificationService
     ) {
         this.sprintRepository = sprintRepository;
         this.projetRepository = projetRepository;
         this.requirementRepository = requirementRepository;
         this.taskStatusHistoryRepository = taskStatusHistoryRepository;
         this.authorizationService = authorizationService;
+        this.notificationService = notificationService;
     }
 
     public Sprint createSprintForProject(Long projectId, SprintRequestDTO dto) {
@@ -72,6 +76,7 @@ public class SprintService {
         applyRequirements(saved, dto.getRequirementIds());
         if (Boolean.TRUE.equals(saved.getIsActive())) {
             activateSprintScope(saved, actor);
+            notifySprintStarted(saved, project, actor);
         }
         return saved;
     }
@@ -125,6 +130,7 @@ public class SprintService {
         Sprint saved = sprintRepository.save(sprint);
         if (saved.getIsActive() && !wasActive) {
             activateSprintScope(saved, actor);
+            notifySprintStarted(saved, project, actor);
         }
         return saved;
     }
@@ -137,7 +143,7 @@ public class SprintService {
 
     public Sprint completeSprint(Long id) {
         Sprint sprint = getSprintById(id);
-        authorizationService.requireProjectEditor(sprint.getProject());
+        User actor = authorizationService.requireProjectEditor(sprint.getProject());
 
         if (sprint.getSprintStatus() != Sprint.SprintStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only an active sprint can be completed");
@@ -160,7 +166,28 @@ public class SprintService {
             requirementRepository.save(requirement);
         }
 
-        return sprintRepository.save(sprint);
+        Sprint saved = sprintRepository.save(sprint);
+        Projet project = saved.getProject();
+        notificationService.sendToProjectMembers(
+                project,
+                actor,
+                Notification.NotificationType.SPRINT_COMPLETED,
+                null,
+                "Sprint completed",
+                "\"" + saved.getObjective() + "\" in " + project.getName() + " is complete."
+        );
+        return saved;
+    }
+
+    private void notifySprintStarted(Sprint sprint, Projet project, User actor) {
+        notificationService.sendToProjectMembers(
+                project,
+                actor,
+                Notification.NotificationType.SPRINT_ACTIVATED,
+                null,
+                "Sprint started",
+                "\"" + sprint.getObjective() + "\" started in " + project.getName() + "."
+        );
     }
 
     private void requireNoOtherActiveSprint(Long projectId, Long sprintId) {

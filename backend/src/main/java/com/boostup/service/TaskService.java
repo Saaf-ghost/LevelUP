@@ -4,6 +4,7 @@ import com.boostup.dto.TaskAssignmentDTO;
 import com.boostup.dto.TaskAssignmentResponseDTO;
 import com.boostup.dto.TaskRequestDTO;
 import com.boostup.dto.TaskStatusUpdateDTO;
+import com.boostup.model.Notification;
 import com.boostup.model.Projet;
 import com.boostup.model.Sprint;
 import com.boostup.model.Task;
@@ -31,6 +32,7 @@ public class TaskService {
     private final TaskStatusHistoryRepository taskStatusHistoryRepository;
     private final AuthorizationService authorizationService;
     private final com.boostup.repository.RequirementRepository requirementRepository;
+    private final NotificationService notificationService;
 
     public TaskService(
             TaskRepository taskRepository,
@@ -38,7 +40,8 @@ public class TaskService {
             UserRepository userRepository,
             TaskStatusHistoryRepository taskStatusHistoryRepository,
             AuthorizationService authorizationService,
-            com.boostup.repository.RequirementRepository requirementRepository
+            com.boostup.repository.RequirementRepository requirementRepository,
+            NotificationService notificationService
     ) {
         this.taskRepository = taskRepository;
         this.sprintRepository = sprintRepository;
@@ -46,6 +49,7 @@ public class TaskService {
         this.taskStatusHistoryRepository = taskStatusHistoryRepository;
         this.authorizationService = authorizationService;
         this.requirementRepository = requirementRepository;
+        this.notificationService = notificationService;
     }
 
     public Task createTask(TaskRequestDTO dto) {
@@ -64,7 +68,7 @@ public class TaskService {
         com.boostup.model.Requirement requirement = requirementRepository.findById(requirementId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Requirement not found"));
         
-        authorizationService.requireProjectEditor(requirement.getProject().getId());
+        User actor = authorizationService.requireProjectEditor(requirement.getProject().getId());
 
         Task task = new Task();
         task.setTitle(dto.getTitle());
@@ -88,6 +92,9 @@ public class TaskService {
 
         task.setStatusChangedAt(LocalDateTime.now());
         Task saved = taskRepository.save(task);
+        if (saved.getAssignee() != null) {
+            notifyAssignment(saved, saved.getAssignee(), actor, requirement.getProject());
+        }
         return saved;
     }
 
@@ -116,7 +123,11 @@ public class TaskService {
     public Task updateTask(Long id, TaskRequestDTO dto) {
         Task task = getTaskById(id);
         User currentUser = authorizationService.currentUser();
-        authorizationService.requireProjectEditor(projectOf(task).getId());
+        Projet project = projectOf(task);
+        authorizationService.requireProjectEditor(project.getId());
+
+        Long previousAssigneeId = task.getAssignee() == null ? null : task.getAssignee().getId();
+        Task.TaskStatus previousStatus = task.getStatus();
 
         Sprint sprint = getSprint(dto.getSprintId());
         applyEditableFields(task, dto, sprint);
@@ -126,24 +137,36 @@ public class TaskService {
         }
 
         Task saved = taskRepository.save(task);
+        if (saved.getAssignee() != null && (previousAssigneeId == null || previousAssigneeId != saved.getAssignee().getId())) {
+            notifyAssignment(saved, saved.getAssignee(), currentUser, project);
+        }
+        if (saved.getStatus() != previousStatus) {
+            notifyStatusChange(saved, previousStatus, currentUser, project);
+        }
         return saved;
     }
 
     public Task updateStatus(Long id, TaskStatusUpdateDTO dto) {
         Task task = getTaskById(id);
         User changedBy = authorizationService.currentUser();
+        Projet project = projectOf(task);
         // Owners and members both work the board; outsiders are rejected.
-        authorizationService.requireProjectEditor(projectOf(task).getId());
+        authorizationService.requireProjectEditor(project.getId());
 
+        Task.TaskStatus previousStatus = task.getStatus();
         changeStatus(task, dto.getStatus(), changedBy);
         Task saved = taskRepository.save(task);
+        if (saved.getStatus() != previousStatus) {
+            notifyStatusChange(saved, previousStatus, changedBy, project);
+        }
         return saved;
     }
 
     public TaskAssignmentResponseDTO assignTask(Long id, TaskAssignmentDTO dto) {
         Task task = getTaskById(id);
         Projet project = projectOf(task);
-        authorizationService.requireProjectEditor(project.getId());
+        User actor = authorizationService.requireProjectEditor(project.getId());
+        Long previousAssigneeId = task.getAssignee() == null ? null : task.getAssignee().getId();
 
         // A null assignee clears the assignment, like Jira.
         if (dto.getAssigneeId() == null) {
@@ -158,6 +181,9 @@ public class TaskService {
 
         task.setAssignee(assignee);
         Task savedTask = taskRepository.save(task);
+        if (previousAssigneeId == null || previousAssigneeId != assignee.getId()) {
+            notifyAssignment(savedTask, assignee, actor, project);
+        }
 
         int workload = savedTask.getSprint() == null ? 0 : calculateWorkload(savedTask.getSprint(), assignee.getId());
         int capacity = assignee.getCapacityPoints() == null ? 0 : assignee.getCapacityPoints();
@@ -250,6 +276,47 @@ public class TaskService {
         history.setChangedAt(changedAt);
         history.setChangedBy(changedBy);
         taskStatusHistoryRepository.save(history);
+    }
+
+    private void notifyAssignment(Task task, User assignee, User actor, Projet project) {
+        if (project == null) {
+            return;
+        }
+        notificationService.send(
+                assignee.getId(),
+                actor,
+                Notification.NotificationType.TASK_ASSIGNED,
+                project.getId(),
+                task.getId(),
+                "New task assigned",
+                actor.getFullName() + " assigned you \"" + task.getTitle() + "\" in " + project.getName()
+        );
+    }
+
+    private void notifyStatusChange(Task task, Task.TaskStatus from, User actor, Projet project) {
+        if (project == null || task.getAssignee() == null) {
+            return;
+        }
+        notificationService.send(
+                task.getAssignee().getId(),
+                actor,
+                Notification.NotificationType.TASK_STATUS_CHANGED,
+                project.getId(),
+                task.getId(),
+                "Task status changed",
+                actor.getFullName() + " moved \"" + task.getTitle() + "\" from " + statusLabel(from) + " to " + statusLabel(task.getStatus())
+        );
+    }
+
+    private String statusLabel(Task.TaskStatus status) {
+        if (status == null) {
+            return "unknown";
+        }
+        return switch (status) {
+            case TODO -> "To do";
+            case IN_PROGRESS -> "In progress";
+            case DONE -> "Done";
+        };
     }
 
     private int calculateWorkload(Sprint sprint, Long assigneeId) {

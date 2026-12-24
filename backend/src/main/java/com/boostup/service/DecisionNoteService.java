@@ -2,6 +2,7 @@ package com.boostup.service;
 
 import com.boostup.dto.DecisionNoteRequestDTO;
 import com.boostup.model.DecisionNote;
+import com.boostup.model.Notification;
 import com.boostup.model.Projet;
 import com.boostup.model.Task;
 import com.boostup.model.User;
@@ -18,21 +19,25 @@ public class DecisionNoteService {
     private final DecisionNoteRepository decisionNoteRepository;
     private final TaskRepository taskRepository;
     private final AuthorizationService authorizationService;
+    private final NotificationService notificationService;
 
     public DecisionNoteService(
             DecisionNoteRepository decisionNoteRepository,
             TaskRepository taskRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            NotificationService notificationService
     ) {
         this.decisionNoteRepository = decisionNoteRepository;
         this.taskRepository = taskRepository;
         this.authorizationService = authorizationService;
+        this.notificationService = notificationService;
     }
 
     public DecisionNote createDecisionNote(Long taskId, DecisionNoteRequestDTO dto) {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Task not found"));
-        User user = authorizationService.requireProjectEditor(projectOf(task));
+        Projet project = projectOf(task);
+        User user = authorizationService.requireProjectEditor(project);
         validateDecisionNoteRequest(dto);
 
         DecisionNote note = new DecisionNote();
@@ -40,7 +45,21 @@ public class DecisionNoteService {
         note.setUser(user);
         note.setWhat(dto.getWhat().trim());
         note.setWhy(dto.getWhy().trim());
-        return decisionNoteRepository.save(note);
+        DecisionNote saved = decisionNoteRepository.save(note);
+
+        // The assignee hears about notes on their task; authors never notify themselves.
+        if (task.getAssignee() != null) {
+            notificationService.send(
+                    task.getAssignee().getId(),
+                    user,
+                    Notification.NotificationType.DECISION_NOTE_ADDED,
+                    project.getId(),
+                    task.getId(),
+                    "New decision note",
+                    user.getFullName() + " added a decision note to \"" + task.getTitle() + "\""
+            );
+        }
+        return saved;
     }
 
     public List<DecisionNote> getDecisionNotes(Long taskId) {

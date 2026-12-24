@@ -33,6 +33,15 @@ public class RabbitMQConfig {
     @Value("${app.rabbitmq.dlq-routing-key:pdf.job.dlq}")
     private String dlqRoutingKey;
 
+    @Value("${app.rabbitmq.notifications.exchange:boostup.notifications.exchange}")
+    private String notifExchange;
+
+    @Value("${app.rabbitmq.notifications.queue:boostup.notifications.queue}")
+    private String notifQueue;
+
+    @Value("${app.rabbitmq.notifications.routing-key:notification.event}")
+    private String notifRoutingKey;
+
     @Bean
     public DirectExchange aiExchange() {
         return new DirectExchange(exchange, true, false);
@@ -64,6 +73,21 @@ public class RabbitMQConfig {
     @Bean
     public Binding mainJobBinding() {
         return BindingBuilder.bind(mainJobQueue()).to(aiExchange()).with(routingKey);
+    }
+
+    @Bean
+    public DirectExchange notificationExchange() {
+        return new DirectExchange(notifExchange, true, false);
+    }
+
+    @Bean
+    public Queue notificationQueue() {
+        return QueueBuilder.durable(notifQueue).build();
+    }
+
+    @Bean
+    public Binding notificationBinding() {
+        return BindingBuilder.bind(notificationQueue()).to(notificationExchange()).with(notifRoutingKey);
     }
 
     @Bean

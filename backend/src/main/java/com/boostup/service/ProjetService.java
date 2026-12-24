@@ -4,6 +4,7 @@ import com.boostup.dto.DigestResponseDTO;
 import com.boostup.dto.MemberDTO;
 import com.boostup.dto.ProjectDetailDTO;
 import com.boostup.dto.ProjectRequestDTO;
+import com.boostup.model.Notification;
 import com.boostup.model.ProjectRole;
 import com.boostup.model.Projet;
 import com.boostup.model.Sprint;
@@ -29,19 +30,22 @@ public class ProjetService {
     private final TaskRepository taskRepository;
     private final UserRepository userRepository;
     private final AuthorizationService authorizationService;
+    private final NotificationService notificationService;
 
     public ProjetService(
             ProjetRepository projetRepository,
             SprintRepository sprintRepository,
             TaskRepository taskRepository,
             UserRepository userRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            NotificationService notificationService
     ) {
         this.projetRepository = projetRepository;
         this.sprintRepository = sprintRepository;
         this.taskRepository = taskRepository;
         this.userRepository = userRepository;
         this.authorizationService = authorizationService;
+        this.notificationService = notificationService;
     }
 
     public Projet createProjet(ProjectRequestDTO dto) {
@@ -97,16 +101,30 @@ public class ProjetService {
 
     public Projet inviteMember(Long projectId, String email) {
         Projet project = getProjetById(projectId);
-        authorizationService.requireProjectOwner(projectId);
+        User actor = authorizationService.requireProjectOwner(projectId);
 
         User invitee = userRepository.findByEmail(email.trim().toLowerCase())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User with email " + email + " not found"));
 
-        if (!project.getMembers().contains(invitee)) {
+        boolean isOwner = project.getOwner() != null && project.getOwner().getId() == invitee.getId();
+        boolean alreadyMember = isOwner || project.getMembers().stream().anyMatch(member -> member.getId() == invitee.getId());
+        if (!alreadyMember) {
             project.getMembers().add(invitee);
         }
 
-        return projetRepository.save(project);
+        Projet saved = projetRepository.save(project);
+        if (!alreadyMember) {
+            notificationService.send(
+                    invitee.getId(),
+                    actor,
+                    Notification.NotificationType.PROJECT_INVITED,
+                    project.getId(),
+                    null,
+                    "Added to a project",
+                    actor.getFullName() + " added you to \"" + project.getName() + "\"."
+            );
+        }
+        return saved;
     }
 
     public DigestResponseDTO getDigest(Long projectId, int hours) {

@@ -1,5 +1,6 @@
 package com.boostup.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -35,5 +36,11 @@ public class AIJob extends BaseAudit {
 
     @Column(columnDefinition = "TEXT")
     private String resultSummary;
+
+    /** The user who uploaded the PDF. Older jobs have no value, so the project owner is the fallback. */
+    @JsonIgnoreProperties({"tasks", "projects", "ownedProjects", "memberProjects", "passwordHash"})
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "requested_by_user_id")
+    private User requestedBy;
 }
 

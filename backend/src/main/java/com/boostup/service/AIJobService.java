@@ -34,6 +34,7 @@ public class AIJobService {
     private final TaskRepository taskRepository;
     private final RabbitTemplate rabbitTemplate;
     private final AuthorizationService authorizationService;
+    private final NotificationService notificationService;
 
     @Value("${app.upload.dir:./uploads}")
     private String uploadDir;
@@ -50,7 +51,8 @@ public class AIJobService {
             RequirementRepository requirementRepository,
             TaskRepository taskRepository,
             RabbitTemplate rabbitTemplate,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            NotificationService notificationService
     ) {
         this.jobRepository = jobRepository;
         this.projetRepository = projetRepository;
@@ -58,12 +60,13 @@ public class AIJobService {
         this.taskRepository = taskRepository;
         this.rabbitTemplate = rabbitTemplate;
         this.authorizationService = authorizationService;
+        this.notificationService = notificationService;
     }
 
     public AIJobStatusDTO submitPdfForDecomposition(Long projectId, MultipartFile file) {
         Projet projet = projetRepository.findById(projectId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
-        authorizationService.requireProjectEditor(projectId);
+        User actor = authorizationService.requireProjectEditor(projectId);
 
         if (file.isEmpty() || file.getOriginalFilename() == null || !file.getOriginalFilename().toLowerCase().endsWith(".pdf")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid PDF file is required.");
@@ -85,6 +88,7 @@ public class AIJobService {
             job.setFileName(file.getOriginalFilename());
             job.setFilePath(targetLocation.toString());
             job.setStatus(AIJobStatus.PENDING);
+            job.setRequestedBy(actor);
             jobRepository.save(job);
 
             // Publish job message to RabbitMQ
@@ -130,6 +134,14 @@ public class AIJobService {
             job.setStatus(AIJobStatus.FAILED);
             job.setErrorMessage(callback.getErrorMessage() != null ? callback.getErrorMessage() : "AI processing failed");
             jobRepository.save(job);
+            Long recipientId = job.getRequestedBy() != null
+                    ? job.getRequestedBy().getId()
+                    : projetRepository.findById(job.getProjectId())
+                            .map(p -> p.getOwner() == null ? null : p.getOwner().getId())
+                            .orElse(null);
+            notificationService.send(recipientId, null, Notification.NotificationType.AI_JOB_FAILED,
+                    job.getProjectId(), null, "Document analysis failed",
+                    "\"" + job.getFileName() + "\" could not be processed. Open the upload dialog to see the reason.");
             return;
         }
 
@@ -220,6 +232,12 @@ public class AIJobService {
         job.setStatus(AIJobStatus.COMPLETED);
         job.setResultSummary("Generated " + totalRequirements + " requirements and " + totalTasks + " technical tasks.");
         jobRepository.save(job);
+        Long recipientId = job.getRequestedBy() != null
+                ? job.getRequestedBy().getId()
+                : (projet.getOwner() == null ? null : projet.getOwner().getId());
+        notificationService.send(recipientId, null, Notification.NotificationType.AI_JOB_COMPLETED,
+                job.getProjectId(), null, "Document analysis completed",
+                "\"" + job.getFileName() + "\": " + job.getResultSummary());
         logger.info("Decomposition successfully persisted for job {}: {} requirements, {} tasks.", jobId, totalRequirements, totalTasks);
     }
 }
