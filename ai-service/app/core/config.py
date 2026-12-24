@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     rabbitmq_dlx: str = "boostup.ai.dlx"
     rabbitmq_routing_key: str = "pdf.job.process"
     rabbitmq_dlq_routing_key: str = "pdf.job.dlq"
+    rabbitmq_summary_queue: str = "boostup.summary.jobs"
+    rabbitmq_summary_routing_key: str = "summary.job.process"
+    rabbitmq_summary_dlq_routing_key: str = "summary.job.dlq"
     rabbitmq_prefetch_count: int = 1  # 1 message per worker to prevent LLM contention
 
     # Ollama Local LLM Settings

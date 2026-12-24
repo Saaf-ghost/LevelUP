@@ -3,6 +3,7 @@ import logging
 import httpx
 from app.core.config import get_settings
 from app.schemas.decomposition import BacklogDecompositionResult
+from app.schemas.summary import ProjectSummaryResult
 
 logger = logging.getLogger(__name__)
 
@@ -50,40 +51,49 @@ Guidelines:
 4. Output raw JSON only. Do NOT wrap in markdown fences or include explanatory text.
 """
 
+SUMMARY_SYSTEM_PROMPT = """You are an experienced Agile delivery lead and project health analyst.
+Your task is to write an in-depth delivery summary of a software project from the supplied project data.
 
-async def decompose_prd(text: str) -> BacklogDecompositionResult:
-    """
-    Sends the extracted PDF text to local Ollama with format="json".
-    Parses and validates the response against BacklogDecompositionResult.
-    """
+You MUST respond strictly with valid JSON conforming to this structure:
+{
+  "headline": "One sentence, at most 140 characters, with the most important finding",
+  "overallStatus": "ON_TRACK" | "AT_RISK" | "OFF_TRACK" | "NO_ACTIVE_SPRINT",
+  "overview": "2-3 sentences that summarize the project state",
+  "healthAssessment": "2-3 sentences that explain the health score and what drives it",
+  "progressAssessment": "2-4 sentences that say whether tasks and the sprint go as planned, with real numbers",
+  "risks": ["Up to 5 concrete risks with evidence from the data"],
+  "recommendations": ["Up to 5 concrete next steps"]
+}
+
+Guidelines:
+1. Use only the supplied project data. Never invent numbers, names or tasks.
+2. Quote real figures such as points, task counts, days left, health score and member names.
+3. Decide whether tasks go as planned by comparing completed points with the share of sprint time used.
+4. If there is no active sprint, set overallStatus to NO_ACTIVE_SPRINT and judge the project from backlog, requirements and task data.
+5. Keep every risk and recommendation specific, short and actionable.
+6. Output raw JSON only. Do NOT wrap in markdown fences or include explanatory text.
+"""
+
+
+async def _generate_json(prompt: str, num_predict: int, temperature: float = 0.2) -> str:
+    """Streams one JSON-formatted prompt to local Ollama and returns the cleaned text response."""
     settings = get_settings()
     endpoint = f"{settings.ollama_base_url.rstrip('/')}/api/generate"
 
-    # Leave room in the context window for the generated backlog JSON.
-    context_tokens = 8192
-    max_context_chars = 12000
-    cleaned_text = text[:max_context_chars]
-
-    user_prompt = (
-        f"Product Requirements Specification:\n\n"
-        f"{cleaned_text}\n\n"
-        f"Decompose this document into structured Requirements, User Stories, and Technical Tasks."
-    )
-
     payload = {
         "model": settings.ollama_model,
-        "prompt": f"{SYSTEM_PROMPT}\n\n{user_prompt}",
+        "prompt": prompt,
         "format": "json",
         "stream": True,
         "options": {
-            "temperature": 0.2,
+            "temperature": temperature,
             "top_p": 0.9,
-            "num_ctx": context_tokens,
-            "num_predict": 3072,
+            "num_ctx": 8192,
+            "num_predict": num_predict,
         },
     }
 
-    logger.info(f"Sending decomposition prompt to Ollama ({settings.ollama_model}) at {endpoint}...")
+    logger.info(f"Sending prompt to Ollama ({settings.ollama_model}) at {endpoint}...")
 
     # Stream the tokens instead of waiting for one blocking JSON body.
     # CPU-only inference on a 3B model is slow, and a non-streaming request is
@@ -142,7 +152,29 @@ async def decompose_prd(text: str) -> BacklogDecompositionResult:
         model_response_str = model_response_str[3:]
     if model_response_str.endswith("```"):
         model_response_str = model_response_str[:-3]
-    model_response_str = model_response_str.strip()
+    return model_response_str.strip()
+
+
+async def decompose_prd(text: str) -> BacklogDecompositionResult:
+    """
+    Sends the extracted PDF text to local Ollama with format="json".
+    Parses and validates the response against BacklogDecompositionResult.
+    """
+    # Leave room in the context window for the generated backlog JSON.
+    max_context_chars = 12000
+    cleaned_text = text[:max_context_chars]
+
+    user_prompt = (
+        f"Product Requirements Specification:\n\n"
+        f"{cleaned_text}\n\n"
+        f"Decompose this document into structured Requirements, User Stories, and Technical Tasks."
+    )
+
+    model_response_str = await _generate_json(
+        f"{SYSTEM_PROMPT}\n\n{user_prompt}",
+        num_predict=3072,
+        temperature=0.2,
+    )
 
     try:
         parsed_json = json.loads(model_response_str)
@@ -158,3 +190,58 @@ async def decompose_prd(text: str) -> BacklogDecompositionResult:
         )
         raise ValueError(f"Malformed LLM JSON output: {err}") from err
 
+
+_STATUS_ALIASES = {
+    "ON_TRACK": "ON_TRACK",
+    "HEALTHY": "ON_TRACK",
+    "AT_RISK": "AT_RISK",
+    "OFF_TRACK": "OFF_TRACK",
+    "CRITICAL": "OFF_TRACK",
+    "NO_ACTIVE_SPRINT": "NO_ACTIVE_SPRINT",
+}
+
+
+async def summarize_project(facts: dict) -> ProjectSummaryResult:
+    """Sends the project facts to local Ollama and returns a validated in-depth summary."""
+    facts_json = json.dumps(facts, ensure_ascii=False, default=str)
+    user_prompt = (
+        "Project delivery data (JSON):\n\n"
+        f"{facts_json}\n\n"
+        "Write the in-depth project summary for the team based only on this data."
+    )
+
+    model_response_str = await _generate_json(
+        f"{SUMMARY_SYSTEM_PROMPT}\n\n{user_prompt}",
+        num_predict=1200,
+        temperature=0.2,
+    )
+
+    try:
+        parsed_json = json.loads(model_response_str)
+        if not isinstance(parsed_json, dict):
+            raise ValueError("Summary JSON must be an object")
+
+        for key in ("headline", "overview", "healthAssessment", "progressAssessment"):
+            value = parsed_json.get(key)
+            parsed_json[key] = "" if value is None else str(value).strip()
+
+        raw_status = str(parsed_json.get("overallStatus", "")).strip().upper().replace(" ", "_").replace("-", "_")
+        default_status = "AT_RISK" if facts.get("activeSprint") else "NO_ACTIVE_SPRINT"
+        parsed_json["overallStatus"] = _STATUS_ALIASES.get(raw_status, default_status)
+
+        parsed_json["risks"] = [
+            str(item).strip() for item in (parsed_json.get("risks") or []) if str(item).strip()
+        ][:5]
+        parsed_json["recommendations"] = [
+            str(item).strip() for item in (parsed_json.get("recommendations") or []) if str(item).strip()
+        ][:5]
+
+        result = ProjectSummaryResult.model_validate(parsed_json)
+        logger.info(f"Successfully generated in-depth project summary (status {result.overallStatus}).")
+        return result
+    except Exception as err:
+        logger.error(
+            f"Failed to parse or validate Ollama summary JSON response: {err}\n"
+            f"Response was:\n{model_response_str}"
+        )
+        raise ValueError(f"Malformed LLM summary JSON output: {err}") from err

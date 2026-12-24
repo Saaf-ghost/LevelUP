@@ -7,6 +7,7 @@ from app import __version__
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.services.rabbitmq_consumer import launch_worker_thread
+from app.services.summary_consumer import launch_summary_worker_thread
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,13 +18,15 @@ logger = logging.getLogger("boostup.ai")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Start RabbitMQ worker daemon on FastAPI startup
-    logger.info("Initializing RabbitMQ background consumer worker...")
+    # Start RabbitMQ worker daemons on FastAPI startup
+    logger.info("Initializing RabbitMQ background consumer workers (PDF jobs + project summaries)...")
     worker = launch_worker_thread()
+    summary_worker = launch_summary_worker_thread()
     yield
     # Graceful shutdown
-    logger.info("Stopping RabbitMQ worker...")
+    logger.info("Stopping RabbitMQ workers...")
     worker.stop()
+    summary_worker.stop()
 
 
 def create_app() -> FastAPI:

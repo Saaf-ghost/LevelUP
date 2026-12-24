@@ -42,6 +42,15 @@ public class RabbitMQConfig {
     @Value("${app.rabbitmq.notifications.routing-key:notification.event}")
     private String notifRoutingKey;
 
+    @Value("${app.rabbitmq.summary.queue:boostup.summary.jobs}")
+    private String summaryQueue;
+
+    @Value("${app.rabbitmq.summary.routing-key:summary.job.process}")
+    private String summaryRoutingKey;
+
+    @Value("${app.rabbitmq.summary.dlq-routing-key:summary.job.dlq}")
+    private String summaryDlqRoutingKey;
+
     @Bean
     public DirectExchange aiExchange() {
         return new DirectExchange(exchange, true, false);
@@ -73,6 +82,24 @@ public class RabbitMQConfig {
     @Bean
     public Binding mainJobBinding() {
         return BindingBuilder.bind(mainJobQueue()).to(aiExchange()).with(routingKey);
+    }
+
+    @Bean
+    public Queue summaryJobQueue() {
+        Map<String, Object> args = new HashMap<>();
+        args.put("x-dead-letter-exchange", dlxExchange);
+        args.put("x-dead-letter-routing-key", summaryDlqRoutingKey);
+        return QueueBuilder.durable(summaryQueue).withArguments(args).build();
+    }
+
+    @Bean
+    public Binding summaryJobBinding() {
+        return BindingBuilder.bind(summaryJobQueue()).to(aiExchange()).with(summaryRoutingKey);
+    }
+
+    @Bean
+    public Binding summaryDlqBinding() {
+        return BindingBuilder.bind(deadLetterQueue()).to(deadLetterExchange()).with(summaryDlqRoutingKey);
     }
 
     @Bean
