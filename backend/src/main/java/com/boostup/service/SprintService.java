@@ -5,15 +5,18 @@ import com.boostup.model.Projet;
 import com.boostup.model.Requirement;
 import com.boostup.model.Sprint;
 import com.boostup.model.Task;
+import com.boostup.model.TaskStatusHistory;
 import com.boostup.model.User;
 import com.boostup.repository.ProjetRepository;
 import com.boostup.repository.RequirementRepository;
 import com.boostup.repository.SprintRepository;
+import com.boostup.repository.TaskStatusHistoryRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
@@ -23,17 +26,20 @@ public class SprintService {
     private final SprintRepository sprintRepository;
     private final ProjetRepository projetRepository;
     private final RequirementRepository requirementRepository;
+    private final TaskStatusHistoryRepository taskStatusHistoryRepository;
     private final AuthorizationService authorizationService;
 
     public SprintService(
             SprintRepository sprintRepository,
             ProjetRepository projetRepository,
             RequirementRepository requirementRepository,
+            TaskStatusHistoryRepository taskStatusHistoryRepository,
             AuthorizationService authorizationService
     ) {
         this.sprintRepository = sprintRepository;
         this.projetRepository = projetRepository;
         this.requirementRepository = requirementRepository;
+        this.taskStatusHistoryRepository = taskStatusHistoryRepository;
         this.authorizationService = authorizationService;
     }
 
@@ -47,13 +53,12 @@ public class SprintService {
         Projet project = projetRepository.findById(dto.getProjectId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
 
-        authorizationService.requireProjectOwner(project.getId());
+        User actor = authorizationService.requireProjectOwner(project.getId());
 
-        // Before executing sprint insertion, query for active sprints
-        sprintRepository.findByProjectIdAndIsActive(dto.getProjectId(), true)
-                .ifPresent(activeSprint -> {
-                    throw new com.boostup.exception.ActiveSprintExistsException("This project already has an active sprint");
-                });
+        // Planned sprints can be prepared while another sprint runs. Only a second active sprint is blocked.
+        if (dto.getSprintStatus() == Sprint.SprintStatus.ACTIVE) {
+            requireNoOtherActiveSprint(project.getId(), null);
+        }
 
         Sprint sprint = new Sprint();
         sprint.setObjective(dto.getObjective());
@@ -61,32 +66,13 @@ public class SprintService {
         sprint.setEndDate(dto.getEndDate());
         sprint.setPointsPlanned(dto.getPointsPlanned());
         sprint.setProject(project);
-        sprint.setSprintStatus(dto.getSprintStatus() == null ? Sprint.SprintStatus.PLANNED : dto.getSprintStatus());
+        sprint.setSprintStatus(dto.getSprintStatus());
 
         Sprint saved = sprintRepository.save(sprint);
-
-        // Process requirements if specified
-        if (dto.getRequirementIds() != null && !dto.getRequirementIds().isEmpty()) {
-            for (Long reqId : dto.getRequirementIds()) {
-                Requirement req = requirementRepository.findById(reqId)
-                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Requirement " + reqId + " not found"));
-                if (req.getProject().getId() != project.getId()) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Requirement " + reqId + " does not belong to this project");
-                }
-                req.setSprint(saved);
-                if (saved.getIsActive()) {
-                    req.setStatus(Requirement.RequirementStatus.TODO);
-                    if (req.getSubtasks() != null) {
-                        for (Task task : req.getSubtasks()) {
-                            task.setSprint(saved);
-                            task.setStatus(Task.TaskStatus.TODO);
-                        }
-                    }
-                }
-                requirementRepository.save(req);
-            }
+        applyRequirements(saved, dto.getRequirementIds());
+        if (Boolean.TRUE.equals(saved.getIsActive())) {
+            activateSprintScope(saved, actor);
         }
-
         return saved;
     }
 
@@ -112,52 +98,34 @@ public class SprintService {
     }
 
     public Sprint updateSprint(Long id, SprintRequestDTO dto) {
-        validateSprintRequest(dto);
         Sprint sprint = getSprintById(id);
         Projet project = sprint.getProject();
+        User actor = authorizationService.requireProjectOwner(project.getId());
 
-        authorizationService.requireProjectOwner(project.getId());
+        // The project is known from the path, so the body does not need to repeat it.
+        dto.setProjectId(project.getId());
+        validateSprintRequest(dto);
 
-        // If transitioning to ACTIVE or is active
+        boolean wasActive = Boolean.TRUE.equals(sprint.getIsActive());
         if (dto.getSprintStatus() == Sprint.SprintStatus.ACTIVE) {
-            sprintRepository.findByProjectIdAndIsActive(project.getId(), true)
-                    .ifPresent(activeSprint -> {
-                        if (activeSprint.getSprintId() != id) {
-                            throw new com.boostup.exception.ActiveSprintExistsException("This project already has an active sprint");
-                        }
-                    });
+            requireNoOtherActiveSprint(project.getId(), id);
+        }
+
+        // Scope is planned before activation. Once a sprint is active its scope stays fixed.
+        if (!wasActive) {
+            applyRequirements(sprint, dto.getRequirementIds());
         }
 
         sprint.setObjective(dto.getObjective());
         sprint.setStartDate(dto.getStartDate());
         sprint.setEndDate(dto.getEndDate());
         sprint.setPointsPlanned(dto.getPointsPlanned());
-        sprint.setSprintStatus(dto.getSprintStatus() == null ? Sprint.SprintStatus.PLANNED : dto.getSprintStatus());
+        sprint.setSprintStatus(dto.getSprintStatus());
 
         Sprint saved = sprintRepository.save(sprint);
-
-        // Process requirements if specified
-        if (dto.getRequirementIds() != null && !dto.getRequirementIds().isEmpty()) {
-            for (Long reqId : dto.getRequirementIds()) {
-                Requirement req = requirementRepository.findById(reqId)
-                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Requirement " + reqId + " not found"));
-                if (req.getProject().getId() != project.getId()) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Requirement " + reqId + " does not belong to this project");
-                }
-                req.setSprint(saved);
-                if (saved.getIsActive()) {
-                    req.setStatus(Requirement.RequirementStatus.TODO);
-                    if (req.getSubtasks() != null) {
-                        for (Task task : req.getSubtasks()) {
-                            task.setSprint(saved);
-                            task.setStatus(Task.TaskStatus.TODO);
-                        }
-                    }
-                }
-                requirementRepository.save(req);
-            }
+        if (saved.getIsActive() && !wasActive) {
+            activateSprintScope(saved, actor);
         }
-
         return saved;
     }
 
@@ -171,6 +139,10 @@ public class SprintService {
         Sprint sprint = getSprintById(id);
         authorizationService.requireProjectEditor(sprint.getProject());
 
+        if (sprint.getSprintStatus() != Sprint.SprintStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only an active sprint can be completed");
+        }
+
         boolean allDone = sprint.getTasks().stream()
                 .allMatch(task -> task.getStatus() == Task.TaskStatus.DONE);
 
@@ -179,7 +151,77 @@ public class SprintService {
         }
 
         sprint.setSprintStatus(Sprint.SprintStatus.DONE);
+
+        // Return the requirements to the backlog so they can be scoped into another sprint.
+        // Tasks keep their sprint link so velocity and burndown history stay intact.
+        for (Requirement requirement : requirementRepository.findBySprintSprintId(id)) {
+            requirement.setSprint(null);
+            requirement.setStatus(Requirement.RequirementStatus.BACKLOG);
+            requirementRepository.save(requirement);
+        }
+
         return sprintRepository.save(sprint);
+    }
+
+    private void requireNoOtherActiveSprint(Long projectId, Long sprintId) {
+        sprintRepository.findByProjectIdAndIsActive(projectId, true)
+                .ifPresent(activeSprint -> {
+                    if (sprintId == null || activeSprint.getSprintId() != sprintId) {
+                        throw new com.boostup.exception.ActiveSprintExistsException("This project already has an active sprint");
+                    }
+                });
+    }
+
+    /** Links the requested backlog requirements to the sprint. Rejects foreign items and items in another active sprint. */
+    private void applyRequirements(Sprint sprint, List<Long> requirementIds) {
+        if (requirementIds == null || requirementIds.isEmpty()) {
+            return;
+        }
+        Projet project = sprint.getProject();
+        for (Long reqId : requirementIds) {
+            Requirement req = requirementRepository.findById(reqId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Requirement " + reqId + " not found"));
+            if (req.getProject() == null || req.getProject().getId() != project.getId()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Requirement " + reqId + " does not belong to this project");
+            }
+            Sprint currentSprint = req.getSprint();
+            boolean alreadyInThisSprint = currentSprint != null && currentSprint.getSprintId() == sprint.getSprintId();
+            if (!alreadyInThisSprint && currentSprint != null && Boolean.TRUE.equals(currentSprint.getIsActive())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Requirement " + reqId + " is in the active sprint and cannot be moved");
+            }
+            if (!alreadyInThisSprint) {
+                req.setSprint(sprint);
+                requirementRepository.save(req);
+            }
+        }
+    }
+
+    /** On activation every scoped requirement and its tasks join the sprint in TODO. */
+    private void activateSprintScope(Sprint sprint, User actor) {
+        List<Requirement> scoped = requirementRepository.findBySprintSprintId(sprint.getSprintId());
+        LocalDateTime now = LocalDateTime.now();
+        for (Requirement req : scoped) {
+            req.setStatus(Requirement.RequirementStatus.TODO);
+            if (req.getSubtasks() != null) {
+                for (Task task : req.getSubtasks()) {
+                    task.setSprint(sprint);
+                    if (task.getStatus() != Task.TaskStatus.TODO) {
+                        // Record the reopen so the new sprint burndown does not count the task as done on day one.
+                        TaskStatusHistory history = new TaskStatusHistory();
+                        history.setTask(task);
+                        history.setFromStatus(task.getStatus());
+                        history.setToStatus(Task.TaskStatus.TODO);
+                        history.setChangedAt(now);
+                        history.setChangedBy(actor);
+                        taskStatusHistoryRepository.save(history);
+                        task.setStatus(Task.TaskStatus.TODO);
+                        task.setStatusChangedAt(now);
+                    }
+                }
+            }
+            requirementRepository.save(req);
+        }
     }
 
     private void validateSprintRequest(SprintRequestDTO dto) {

@@ -108,8 +108,20 @@ public class RequirementService {
         if (dto.getSprintId() != null) {
             Sprint sprint = sprintRepository.findById(dto.getSprintId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sprint not found"));
-            if (sprint.getIsActive() && (requirement.getSprint() == null || sprint.getSprintId() != requirement.getSprint().getSprintId())) {
+            if (sprint.getProject() == null || sprint.getProject().getId() != requirement.getProject().getId()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sprint does not belong to the requirement's project.");
+            }
+            boolean sameSprint = requirement.getSprint() != null
+                    && requirement.getSprint().getSprintId() == sprint.getSprintId();
+            Sprint currentSprint = requirement.getSprint();
+            if (!sameSprint && currentSprint != null && Boolean.TRUE.equals(currentSprint.getIsActive())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot move a requirement out of an active sprint.");
+            }
+            if (!sameSprint && Boolean.TRUE.equals(sprint.getIsActive())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot inject requirement directly into an active sprint.");
+            }
+            if (!sameSprint && sprint.getSprintStatus() == Sprint.SprintStatus.DONE) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot add a requirement to a completed sprint.");
             }
             requirement.setSprint(sprint);
         }
