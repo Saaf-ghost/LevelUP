@@ -74,7 +74,7 @@ export const BacklogPdfUploadModal: React.FC<BacklogPdfUploadModalProps> = ({
       setJobId(response.data.jobId);
     } catch (err: any) {
       setStatus('FAILED');
-      setErrorMessage(err.response?.data?.message || 'Failed to submit document for processing.');
+      setErrorMessage(err.response?.data?.error || err.response?.data?.message || 'Failed to submit document for processing.');
     }
   };
 

@@ -236,7 +236,7 @@ export const Dashboard: React.FC = () => {
       setNewProjDesc('');
       setIsCreateProjOpen(false);
     } catch (err: any) {
-      setCreateError(err?.response?.data?.message || 'Could not create that project.');
+      setCreateError(err?.response?.data?.error || err?.response?.data?.message || 'Could not create that project.');
     } finally {
       setIsCreatingProj(false);
     }
@@ -253,7 +253,7 @@ export const Dashboard: React.FC = () => {
       setNewReqDesc('');
       setNewReqColor(DEFAULT_REQ_COLOR);
     } catch (err: any) {
-      setActionError(err?.response?.data?.message || 'Could not add the requirement.');
+      setActionError(err?.response?.data?.error || err?.response?.data?.message || 'Could not add the requirement.');
     } finally {
       setIsAddingReq(false);
     }
@@ -276,7 +276,7 @@ export const Dashboard: React.FC = () => {
       setNewSubtaskAssignee('');
       setActiveReqForSubtask(null);
     } catch (err: any) {
-      setActionError(err?.response?.data?.message || 'Could not add the task.');
+      setActionError(err?.response?.data?.error || err?.response?.data?.message || 'Could not add the task.');
     } finally {
       setIsAddingSubtask(false);
     }
@@ -299,7 +299,7 @@ export const Dashboard: React.FC = () => {
       setSelectedReqIds([]);
       setActiveTab('A');
     } catch (err: any) {
-      setActionError(err?.response?.data?.message || 'Could not start the sprint.');
+      setActionError(err?.response?.data?.error || err?.response?.data?.message || 'Could not start the sprint.');
     } finally {
       setIsCreatingSprint(false);
     }
@@ -316,7 +316,7 @@ export const Dashboard: React.FC = () => {
       setInviteEmail('');
     } catch (err: any) {
       setInviteMsg({
-        text: err.response?.data?.message || 'Failed to invite. Check that the person is registered.',
+        text: err.response?.data?.error || err.response?.data?.message || 'Failed to invite. Check that the person is registered.',
         type: 'error',
       });
     } finally {
@@ -329,7 +329,7 @@ export const Dashboard: React.FC = () => {
     try {
       await updateSubtaskStatus(taskId, nextStatus);
     } catch (err: any) {
-      setActionError(err?.response?.data?.message || 'That status change was rejected.');
+      setActionError(err?.response?.data?.error || err?.response?.data?.message || 'That status change was rejected.');
     }
   };
 
@@ -666,7 +666,7 @@ export const Dashboard: React.FC = () => {
     try {
       await completeSprint(sprintId);
     } catch (err: any) {
-      setActionError(err?.response?.data?.message || 'Could not close that sprint.');
+      setActionError(err?.response?.data?.error || err?.response?.data?.message || 'Could not close that sprint.');
     }
   };
 

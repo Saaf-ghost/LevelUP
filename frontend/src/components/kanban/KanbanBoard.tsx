@@ -92,7 +92,7 @@ const KanbanBoard: React.FC = () => {
       }
     } catch (err: any) {
       setAssignNotice({
-        text: err?.response?.data?.message || 'Could not update the assignee. Try again.',
+        text: err?.response?.data?.error || err?.response?.data?.message || 'Could not update the assignee. Try again.',
         tone: 'error',
       });
     }
@@ -127,7 +127,7 @@ const KanbanBoard: React.FC = () => {
     } catch (err: any) {
       // Roll back the optimistic move so the board never lies about the stored state.
       setTasks(prev => prev.map(candidate => (candidate.id === task.id ? { ...candidate, status: originalStatus } : candidate)));
-      setMoveError(err?.response?.data?.message || 'That move could not be saved. The card was put back.');
+      setMoveError(err?.response?.data?.error || err?.response?.data?.message || 'That move could not be saved. The card was put back.');
     }
   };
 

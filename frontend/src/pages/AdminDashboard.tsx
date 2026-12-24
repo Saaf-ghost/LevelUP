@@ -27,7 +27,7 @@ const AdminDashboard: React.FC = () => {
       const response = await api.get<AdminUser[]>('/admin/users');
       setUsers(response.data);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Could not load platform accounts.');
+      setError(err.response?.data?.error || err.response?.data?.message || 'Could not load platform accounts.');
     } finally {
       setLoading(false);
     }
@@ -45,7 +45,7 @@ const AdminDashboard: React.FC = () => {
       const response = await api.put<AdminUser>(`/admin/users/${target.id}/role`, { role });
       setUsers(prev => prev.map(candidate => (candidate.id === target.id ? response.data : candidate)));
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Could not update that account.');
+      setError(err.response?.data?.error || err.response?.data?.message || 'Could not update that account.');
     } finally {
       setSavingId(null);
     }
