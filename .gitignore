@@ -66,6 +66,9 @@ pnpm-debug.log*
 BACKLOG.md
 AGENTS.md
 
+# ---------- Runtime uploads ----------
+backend/uploads/
+
 # ---------- Local review artifacts ----------
 screenshots/
 
