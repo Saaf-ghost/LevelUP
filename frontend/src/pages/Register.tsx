@@ -2,10 +2,8 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
-import { Loader2, Mail, Lock, User as UserIcon, Building2, AlertCircle } from 'lucide-react';
+import { Loader2, Mail, Lock, User as UserIcon, AlertCircle } from 'lucide-react';
 import AuthShell from '../components/layout/AuthShell';
-
-const SKILLS = ['Frontend', 'Backend', 'UI/UX Designer', 'DevOps', 'QA'];
 
 const Register: React.FC = () => {
   const [formData, setFormData] = useState({
@@ -14,21 +12,12 @@ const Register: React.FC = () => {
     email: '',
     password: '',
     confirmPassword: '',
-    organizationName: '',
-    skills: [] as string[],
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const navigate = useNavigate();
   const { login } = useAuth();
-
-  const handleSkillToggle = (skill: string) => {
-    setFormData(prev => ({
-      ...prev,
-      skills: prev.skills.includes(skill) ? prev.skills.filter(item => item !== skill) : [...prev.skills, skill],
-    }));
-  };
 
   const handleRegister = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -134,23 +123,6 @@ const Register: React.FC = () => {
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <label htmlFor="org" className="label-xs">
-            Organization
-          </label>
-          <div className="relative">
-            <Building2 size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
-            <input
-              id="org"
-              type="text"
-              value={formData.organizationName}
-              onChange={event => setFormData({ ...formData, organizationName: event.target.value })}
-              className="input pl-9"
-              required
-            />
-          </div>
-        </div>
-
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <label htmlFor="regPassword" className="label-xs">
@@ -186,30 +158,6 @@ const Register: React.FC = () => {
                 required
               />
             </div>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <span className="label-xs">Your skills</span>
-          <div className="flex flex-wrap gap-2">
-            {SKILLS.map(skill => {
-              const selected = formData.skills.includes(skill);
-              return (
-                <button
-                  key={skill}
-                  type="button"
-                  onClick={() => handleSkillToggle(skill)}
-                  aria-pressed={selected}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                    selected
-                      ? 'border-brand bg-brand-soft text-brand'
-                      : 'border-line bg-surface text-ink-soft hover:border-line-strong'
-                  }`}
-                >
-                  {skill}
-                </button>
-              );
-            })}
           </div>
         </div>
 
