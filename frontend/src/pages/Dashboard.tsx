@@ -45,6 +45,7 @@ import {
 } from 'recharts';
 import KanbanBoard from '../components/kanban/KanbanBoard';
 import { BacklogPdfUploadModal } from '../components/ai/BacklogPdfUploadModal';
+import ProjectSummaryPanel from '../components/summary/ProjectSummaryPanel';
 import { computeSprintTime } from '../services/sprintTime';
 
 const DEFAULT_REQ_COLOR = '#e2560e';
@@ -178,7 +179,7 @@ export const Dashboard: React.FC = () => {
     inviteMember,
   } = useSprint();
 
-  const [activeTab, setActiveTab] = useState<'A' | 'B' | 'C' | 'D'>('A');
+  const [activeTab, setActiveTab] = useState<'A' | 'B' | 'C' | 'D' | 'E'>('A');
   const [actionError, setActionError] = useState('');
 
   const [isCreateProjOpen, setIsCreateProjOpen] = useState(false);
@@ -702,6 +703,7 @@ export const Dashboard: React.FC = () => {
                 ['B', 'Backlog'],
                 ['C', 'Metrics'],
                 ['D', 'Team'],
+                ['E', 'Summary'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -1509,6 +1511,11 @@ export const Dashboard: React.FC = () => {
                 </div>
               )}
             </div>
+          )}
+
+          {/* Summary */}
+          {activeTab === 'E' && currentProject && (
+            <ProjectSummaryPanel key={currentProject.id} projectId={currentProject.id} />
           )}
 
           {/* Team */}
