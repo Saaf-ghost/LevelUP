@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useSprint } from '../../context/SprintContext';
 import { useTheme } from '../../context/ThemeContext';
 import ThemeToggle from './ThemeToggle';
+import { computeSprintTime } from '../../services/sprintTime';
 
 const Header: React.FC = () => {
   const { sprint, currentProject, setCurrentProject } = useSprint();
@@ -35,18 +36,13 @@ const Header: React.FC = () => {
 
   const { daysLeft, totalDays, timePercent, timeColor } = useMemo(() => {
     if (!sprint) return { daysLeft: 0, totalDays: 1, timePercent: 0, timeColor: '#8b8275' };
-    const now = Date.now();
-    const start = new Date(sprint.startDate).getTime();
-    const end = new Date(sprint.endDate).getTime();
-    const total = Math.max(1, Math.ceil((end - start) / 86400000));
-    const left = Math.max(0, Math.ceil((end - now) / 86400000));
-    const percent = Math.min(100, Math.max(0, ((total - left) / total) * 100));
+    const time = computeSprintTime(sprint.startDate, sprint.endDate);
 
     let color = '#4f7c12';
-    if (left <= 2) color = '#b3261e';
-    else if (left <= 5) color = '#e2560e';
+    if (time.daysLeft <= 2) color = '#b3261e';
+    else if (time.daysLeft <= 5) color = '#e2560e';
 
-    return { daysLeft: left, totalDays: total, timePercent: percent, timeColor: color };
+    return { daysLeft: time.daysLeft, totalDays: time.totalDays, timePercent: time.timePercent, timeColor: color };
   }, [sprint]);
 
   const healthScore = sprint?.healthScore ?? null;

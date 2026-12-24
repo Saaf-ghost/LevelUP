@@ -45,6 +45,7 @@ import {
 } from 'recharts';
 import KanbanBoard from '../components/kanban/KanbanBoard';
 import { BacklogPdfUploadModal } from '../components/ai/BacklogPdfUploadModal';
+import { computeSprintTime } from '../services/sprintTime';
 
 const DEFAULT_REQ_COLOR = '#e2560e';
 
@@ -441,15 +442,7 @@ export const Dashboard: React.FC = () => {
     const start = metrics?.activeSprintStartDate;
     const end = metrics?.activeSprintEndDate;
     if (!start || !end) return null;
-    const dayMs = 24 * 60 * 60 * 1000;
-    const startDate = new Date(`${start}T00:00:00`);
-    const endDate = new Date(`${end}T23:59:59`);
-    const rawDays = (endDate.getTime() - Date.now()) / dayMs;
-    return {
-      daysLeft: rawDays <= 0 ? 0 : Math.ceil(rawDays),
-      overdueDays: rawDays < 0 ? Math.ceil(-rawDays) : 0,
-      totalDays: Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / dayMs)),
-    };
+    return computeSprintTime(start, end);
   }, [metrics]);
 
   const cycleTimeLabel = useMemo(() => {
