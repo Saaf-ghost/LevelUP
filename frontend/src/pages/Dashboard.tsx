@@ -47,6 +47,18 @@ import KanbanBoard from '../components/kanban/KanbanBoard';
 import { BacklogPdfUploadModal } from '../components/ai/BacklogPdfUploadModal';
 import ProjectSummaryPanel from '../components/summary/ProjectSummaryPanel';
 import { computeSprintTime } from '../services/sprintTime';
+import api from '../api/axios';
+
+interface AssigneeSuggestion {
+  userId: number;
+  fullName: string;
+  score: number;
+  capacityPoints: number;
+  openPoints: number;
+  remainingCapacity: number;
+  matchingTasks: number;
+  reason: string;
+}
 
 const DEFAULT_REQ_COLOR = '#e2560e';
 
@@ -199,6 +211,31 @@ export const Dashboard: React.FC = () => {
   const [newSubtaskSP, setNewSubtaskSP] = useState(3);
   const [newSubtaskAssignee, setNewSubtaskAssignee] = useState<number | ''>('');
   const [isAddingSubtask, setIsAddingSubtask] = useState(false);
+  const [assigneeSuggestions, setAssigneeSuggestions] = useState<AssigneeSuggestion[]>([]);
+
+  useEffect(() => {
+    if (activeReqForSubtask === null || !currentProject) {
+      setAssigneeSuggestions([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api
+        .get<AssigneeSuggestion[]>(`/projects/${currentProject.id}/assignee-suggestions`, {
+          params: { requirementId: activeReqForSubtask, points: newSubtaskSP },
+        })
+        .then(res => {
+          if (active) setAssigneeSuggestions(res.data);
+        })
+        .catch(() => {
+          if (active) setAssigneeSuggestions([]);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeReqForSubtask, newSubtaskSP, currentProject]);
 
   const [sprintObjective, setSprintObjective] = useState('');
   const [sprintStart, setSprintStart] = useState('');
@@ -1073,6 +1110,37 @@ export const Dashboard: React.FC = () => {
                           </select>
                         </div>
                       </div>
+
+                      {assigneeSuggestions.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="label-xs">Suggested assignees</span>
+                          <div className="space-y-1.5">
+                            {assigneeSuggestions.map(suggestion => {
+                              const selected = newSubtaskAssignee === suggestion.userId;
+                              return (
+                                <button
+                                  key={suggestion.userId}
+                                  type="button"
+                                  onClick={() => setNewSubtaskAssignee(suggestion.userId)}
+                                  className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
+                                    selected
+                                      ? 'border-brand/50 bg-brand-soft'
+                                      : 'border-line bg-surface-2 hover:border-brand/40'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-ink">
+                                    <span className="truncate">{suggestion.fullName}</span>
+                                    <span className="shrink-0 text-[10px] font-medium text-ink-faint tnum">
+                                      {suggestion.remainingCapacity} SP free
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 text-[10px] leading-relaxed text-ink-faint">{suggestion.reason}</p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       <button type="submit" disabled={isAddingSubtask} className="btn-primary w-full">
                         {isAddingSubtask ? 'Adding…' : 'Add task'}
