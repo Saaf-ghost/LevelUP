@@ -20,4 +20,6 @@ public interface SprintRepository extends JpaRepository<Sprint, Long> {
     Optional<Sprint> findByProjectIdAndSprintStatus(Long projectId, Sprint.SprintStatus sprintStatus);
 
     Optional<Sprint> findByProjectIdAndIsActive(Long projectId, Boolean isActive);
+
+    List<Sprint> findByIsActiveTrue();
 }
