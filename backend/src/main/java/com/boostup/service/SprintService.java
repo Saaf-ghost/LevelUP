@@ -1,15 +1,18 @@
 package com.boostup.service;
 
+import com.boostup.dto.SprintBaselineDTO;
 import com.boostup.dto.SprintRequestDTO;
 import com.boostup.model.Notification;
 import com.boostup.model.Projet;
 import com.boostup.model.Requirement;
 import com.boostup.model.Sprint;
+import com.boostup.model.SprintBaseline;
 import com.boostup.model.Task;
 import com.boostup.model.TaskStatusHistory;
 import com.boostup.model.User;
 import com.boostup.repository.ProjetRepository;
 import com.boostup.repository.RequirementRepository;
+import com.boostup.repository.SprintBaselineRepository;
 import com.boostup.repository.SprintRepository;
 import com.boostup.repository.TaskStatusHistoryRepository;
 import org.springframework.http.HttpStatus;
@@ -19,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -28,6 +32,7 @@ public class SprintService {
     private final ProjetRepository projetRepository;
     private final RequirementRepository requirementRepository;
     private final TaskStatusHistoryRepository taskStatusHistoryRepository;
+    private final SprintBaselineRepository baselineRepository;
     private final AuthorizationService authorizationService;
     private final NotificationService notificationService;
 
@@ -36,6 +41,7 @@ public class SprintService {
             ProjetRepository projetRepository,
             RequirementRepository requirementRepository,
             TaskStatusHistoryRepository taskStatusHistoryRepository,
+            SprintBaselineRepository baselineRepository,
             AuthorizationService authorizationService,
             NotificationService notificationService
     ) {
@@ -43,6 +49,7 @@ public class SprintService {
         this.projetRepository = projetRepository;
         this.requirementRepository = requirementRepository;
         this.taskStatusHistoryRepository = taskStatusHistoryRepository;
+        this.baselineRepository = baselineRepository;
         this.authorizationService = authorizationService;
         this.notificationService = notificationService;
     }
@@ -76,6 +83,7 @@ public class SprintService {
         applyRequirements(saved, dto.getRequirementIds());
         if (Boolean.TRUE.equals(saved.getIsActive())) {
             activateSprintScope(saved, actor);
+            captureBaseline(saved);
             notifySprintStarted(saved, project, actor);
         }
         return saved;
@@ -130,6 +138,7 @@ public class SprintService {
         Sprint saved = sprintRepository.save(sprint);
         if (saved.getIsActive() && !wasActive) {
             activateSprintScope(saved, actor);
+            captureBaseline(saved);
             notifySprintStarted(saved, project, actor);
         }
         return saved;
@@ -138,7 +147,31 @@ public class SprintService {
     public void deleteSprint(Long id) {
         Sprint sprint = getSprintById(id);
         authorizationService.requireProjectOwner(sprint.getProject().getId());
+        baselineRepository.findBySprintId(id).ifPresent(baselineRepository::delete);
         sprintRepository.delete(sprint);
+    }
+
+    @Transactional(readOnly = true)
+    public SprintBaselineDTO getBaseline(Long sprintId) {
+        Sprint sprint = getSprintById(sprintId);
+        SprintBaseline baseline = baselineRepository.findBySprintId(sprint.getSprintId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sprint baseline not found"));
+        List<Long> requirementIds = baseline.getRequirementIds() == null || baseline.getRequirementIds().isBlank()
+                ? List.of()
+                : List.of(baseline.getRequirementIds().split(",")).stream()
+                        .filter(value -> !value.isBlank())
+                        .map(Long::valueOf)
+                        .toList();
+        return new SprintBaselineDTO(
+                baseline.getSprintId(),
+                baseline.getProjectId(),
+                baseline.getPlannedPoints(),
+                baseline.getScopePoints(),
+                baseline.getTaskCount(),
+                baseline.getRequirementCount(),
+                requirementIds,
+                baseline.getCapturedAt()
+        );
     }
 
     public Sprint completeSprint(Long id) {
@@ -149,17 +182,14 @@ public class SprintService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only an active sprint can be completed");
         }
 
-        boolean allDone = sprint.getTasks().stream()
-                .allMatch(task -> task.getStatus() == Task.TaskStatus.DONE);
-
-        if (!allDone) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot complete sprint: all subtasks must be DONE");
-        }
+        // A sprint can close with open work. Unfinished requirements go back to the backlog
+        // and their tasks keep the sprint link so velocity and burndown history stay intact.
+        long unfinishedTasks = sprint.getTasks().stream()
+                .filter(task -> task.getStatus() != Task.TaskStatus.DONE)
+                .count();
 
         sprint.setSprintStatus(Sprint.SprintStatus.DONE);
 
-        // Return the requirements to the backlog so they can be scoped into another sprint.
-        // Tasks keep their sprint link so velocity and burndown history stay intact.
         for (Requirement requirement : requirementRepository.findBySprintSprintId(id)) {
             requirement.setSprint(null);
             requirement.setStatus(Requirement.RequirementStatus.BACKLOG);
@@ -168,15 +198,49 @@ public class SprintService {
 
         Sprint saved = sprintRepository.save(sprint);
         Projet project = saved.getProject();
+        String message = "\"" + saved.getObjective() + "\" in " + project.getName() + " is complete.";
+        if (unfinishedTasks > 0) {
+            message += " " + unfinishedTasks + " unfinished task" + (unfinishedTasks == 1 ? " stays" : "s stay")
+                    + " in the backlog for the next sprint.";
+        }
         notificationService.sendToProjectMembers(
                 project,
                 actor,
                 Notification.NotificationType.SPRINT_COMPLETED,
                 null,
                 "Sprint completed",
-                "\"" + saved.getObjective() + "\" in " + project.getName() + " is complete."
+                message
         );
         return saved;
+    }
+
+    /** Stores the scope snapshot once, when the sprint first becomes active. */
+    private void captureBaseline(Sprint sprint) {
+        if (baselineRepository.findBySprintId(sprint.getSprintId()).isPresent()) {
+            return;
+        }
+        List<Requirement> scoped = requirementRepository.findBySprintSprintId(sprint.getSprintId());
+        int taskCount = 0;
+        int scopePoints = 0;
+        for (Requirement requirement : scoped) {
+            if (requirement.getSubtasks() == null) {
+                continue;
+            }
+            for (Task task : requirement.getSubtasks()) {
+                taskCount++;
+                scopePoints += task.getEffortPoints() == null ? 0 : task.getEffortPoints();
+            }
+        }
+        SprintBaseline baseline = new SprintBaseline();
+        baseline.setSprintId(sprint.getSprintId());
+        baseline.setProjectId(sprint.getProject().getId());
+        baseline.setPlannedPoints(sprint.getPointsPlanned() == null ? 0 : sprint.getPointsPlanned());
+        baseline.setScopePoints(scopePoints);
+        baseline.setTaskCount(taskCount);
+        baseline.setRequirementCount(scoped.size());
+        baseline.setRequirementIds(scoped.stream().map(Requirement::getId).map(String::valueOf).collect(Collectors.joining(",")));
+        baseline.setCapturedAt(LocalDateTime.now());
+        baselineRepository.save(baseline);
     }
 
     private void notifySprintStarted(Sprint sprint, Projet project, User actor) {

@@ -1,5 +1,6 @@
 package com.boostup.controller;
 
+import com.boostup.dto.SprintBaselineDTO;
 import com.boostup.dto.SprintRequestDTO;
 import com.boostup.model.Sprint;
 import com.boostup.service.SprintService;
@@ -51,6 +52,12 @@ public class SprintController {
     @PreAuthorize("@projectSecurity.isSprintOwner(#id)")
     public void deleteSprint(@PathVariable Long id) {
         sprintService.deleteSprint(id);
+    }
+
+    @GetMapping("/{id}/baseline")
+    @PreAuthorize("@projectSecurity.isSprintMember(#id)")
+    public SprintBaselineDTO getSprintBaseline(@PathVariable Long id) {
+        return sprintService.getBaseline(id);
     }
 
     @PatchMapping("/{id}/complete")
