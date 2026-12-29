@@ -12,6 +12,7 @@ import com.boostup.model.TaskStatusHistory;
 import com.boostup.model.User;
 import com.boostup.repository.ProjetRepository;
 import com.boostup.repository.RequirementRepository;
+import com.boostup.repository.SprintAlarmStateRepository;
 import com.boostup.repository.SprintBaselineRepository;
 import com.boostup.repository.SprintRepository;
 import com.boostup.repository.TaskStatusHistoryRepository;
@@ -33,6 +34,7 @@ public class SprintService {
     private final RequirementRepository requirementRepository;
     private final TaskStatusHistoryRepository taskStatusHistoryRepository;
     private final SprintBaselineRepository baselineRepository;
+    private final SprintAlarmStateRepository alarmStateRepository;
     private final AuthorizationService authorizationService;
     private final NotificationService notificationService;
 
@@ -42,6 +44,7 @@ public class SprintService {
             RequirementRepository requirementRepository,
             TaskStatusHistoryRepository taskStatusHistoryRepository,
             SprintBaselineRepository baselineRepository,
+            SprintAlarmStateRepository alarmStateRepository,
             AuthorizationService authorizationService,
             NotificationService notificationService
     ) {
@@ -50,6 +53,7 @@ public class SprintService {
         this.requirementRepository = requirementRepository;
         this.taskStatusHistoryRepository = taskStatusHistoryRepository;
         this.baselineRepository = baselineRepository;
+        this.alarmStateRepository = alarmStateRepository;
         this.authorizationService = authorizationService;
         this.notificationService = notificationService;
     }
@@ -148,6 +152,7 @@ public class SprintService {
         Sprint sprint = getSprintById(id);
         authorizationService.requireProjectOwner(sprint.getProject().getId());
         baselineRepository.findBySprintId(id).ifPresent(baselineRepository::delete);
+        alarmStateRepository.deleteBySprintId(id);
         sprintRepository.delete(sprint);
     }
 

@@ -41,6 +41,7 @@ public class MetricsService {
     private final TaskStatusHistoryRepository statusHistoryRepository;
     private final MetricFormulaCalculator calculator;
     private final AuthorizationService authorizationService;
+    private final SprintAlarmService sprintAlarmService;
     private final int reviewThresholdHours;
 
     public MetricsService(
@@ -51,6 +52,7 @@ public class MetricsService {
             TaskStatusHistoryRepository statusHistoryRepository,
             MetricFormulaCalculator calculator,
             AuthorizationService authorizationService,
+            SprintAlarmService sprintAlarmService,
             @Value("${app.metrics.review-threshold-hours:24}") int reviewThresholdHours
     ) {
         this.sprintRepository = sprintRepository;
@@ -60,6 +62,7 @@ public class MetricsService {
         this.statusHistoryRepository = statusHistoryRepository;
         this.calculator = calculator;
         this.authorizationService = authorizationService;
+        this.sprintAlarmService = sprintAlarmService;
         this.reviewThresholdHours = reviewThresholdHours;
     }
 
@@ -230,6 +233,7 @@ public class MetricsService {
         metrics.put("activeSprintWorkload", getWorkload(activeSprint.getSprintId()));
         metrics.put("activeSprintBottlenecks", getBottlenecks(activeSprint.getSprintId()));
         metrics.put("activeSprintCycleTimeDays", averageCycleTimeDays(activeTasks, historiesByTask));
+        metrics.put("activeSprintAlarm", sprintAlarmService.currentAlarm(activeSprint));
         return metrics;
     }
 

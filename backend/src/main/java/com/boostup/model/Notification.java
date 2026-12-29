@@ -60,6 +60,7 @@ public class Notification extends BaseAudit {
         AI_JOB_COMPLETED,
         AI_JOB_FAILED,
         PROJECT_SUMMARY_READY,
-        PROJECT_SUMMARY_FAILED
+        PROJECT_SUMMARY_FAILED,
+        SPRINT_HEALTH_ALARM
     }
 }

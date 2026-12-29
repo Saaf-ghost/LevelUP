@@ -1,8 +1,10 @@
 package com.boostup.controller;
 
+import com.boostup.dto.SprintAlarmDTO;
 import com.boostup.dto.SprintBaselineDTO;
 import com.boostup.dto.SprintRequestDTO;
 import com.boostup.model.Sprint;
+import com.boostup.service.SprintAlarmService;
 import com.boostup.service.SprintService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -14,9 +16,11 @@ import java.util.List;
 public class SprintController {
 
     private final SprintService sprintService;
+    private final SprintAlarmService sprintAlarmService;
 
-    public SprintController(SprintService sprintService) {
+    public SprintController(SprintService sprintService, SprintAlarmService sprintAlarmService) {
         this.sprintService = sprintService;
+        this.sprintAlarmService = sprintAlarmService;
     }
 
     @PostMapping
@@ -58,6 +62,12 @@ public class SprintController {
     @PreAuthorize("@projectSecurity.isSprintMember(#id)")
     public SprintBaselineDTO getSprintBaseline(@PathVariable Long id) {
         return sprintService.getBaseline(id);
+    }
+
+    @GetMapping("/{id}/alarm")
+    @PreAuthorize("@projectSecurity.isSprintMember(#id)")
+    public SprintAlarmDTO getSprintAlarm(@PathVariable Long id) {
+        return sprintAlarmService.getAlarm(id);
     }
 
     @PatchMapping("/{id}/complete")
