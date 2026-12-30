@@ -60,6 +60,19 @@ interface AssigneeSuggestion {
   reason: string;
 }
 
+interface SprintPlan {
+  projectId: number;
+  targetPoints: number;
+  source: 'VELOCITY' | 'CAPACITY';
+  reason: string;
+  coldStart: boolean;
+  averageCompletedPoints: number | null;
+  completedSprintCount: number;
+  teamCapacityPoints: number;
+  requirementIds: number[];
+  items: { requirementId: number; title: string; points: number; taskCount: number }[];
+}
+
 interface DuplicateMatch {
   itemType: 'TASK' | 'REQUIREMENT';
   itemId: number;
@@ -323,6 +336,8 @@ export const Dashboard: React.FC = () => {
   const [sprintEnd, setSprintEnd] = useState('');
   const [selectedReqIds, setSelectedReqIds] = useState<number[]>([]);
   const [isCreatingSprint, setIsCreatingSprint] = useState(false);
+  const [sprintPlan, setSprintPlan] = useState<SprintPlan | null>(null);
+  const [isPlanningSprint, setIsPlanningSprint] = useState(false);
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [isInviting, setIsInviting] = useState(false);
@@ -417,11 +432,27 @@ export const Dashboard: React.FC = () => {
       setSprintStart('');
       setSprintEnd('');
       setSelectedReqIds([]);
+      setSprintPlan(null);
       setActiveTab('A');
     } catch (err: any) {
       setActionError(err?.response?.data?.error || err?.response?.data?.message || 'Could not start the sprint.');
     } finally {
       setIsCreatingSprint(false);
+    }
+  };
+
+  const handleSuggestScope = async () => {
+    if (!currentProject) return;
+    setIsPlanningSprint(true);
+    setActionError('');
+    try {
+      const res = await api.get<SprintPlan>(`/projects/${currentProject.id}/sprint-plan`);
+      setSprintPlan(res.data);
+      setSelectedReqIds(res.data.requirementIds);
+    } catch (err: any) {
+      setActionError(err?.response?.data?.error || err?.response?.data?.message || 'Could not build a sprint plan.');
+    } finally {
+      setIsPlanningSprint(false);
     }
   };
 
@@ -1105,7 +1136,17 @@ export const Dashboard: React.FC = () => {
                       </div>
 
                       <div className="space-y-1.5">
-                        <span className="label-xs">Sprint scope</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="label-xs">Sprint scope</span>
+                          <button
+                            type="button"
+                            onClick={handleSuggestScope}
+                            disabled={isPlanningSprint}
+                            className="text-[10px] font-semibold text-brand hover:underline disabled:opacity-60"
+                          >
+                            {isPlanningSprint ? 'Planning…' : 'Suggest scope'}
+                          </button>
+                        </div>
                         <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-surface-2 p-2.5">
                           {allProjectRequirements
                             .filter(requirement => !requirement.sprintId)
@@ -1127,6 +1168,15 @@ export const Dashboard: React.FC = () => {
                             <p className="py-2 text-center text-[10px] italic text-ink-faint">No backlog requirements available.</p>
                           )}
                         </div>
+                        {sprintPlan && (
+                          <div className="rounded-lg border border-brand/25 bg-brand-soft px-2.5 py-2 text-[10px] leading-relaxed text-brand">
+                            <p className="font-semibold">
+                              {sprintPlan.targetPoints} SP target ·{' '}
+                              {sprintPlan.source === 'VELOCITY' ? 'Based on velocity' : 'Capacity fallback'}
+                            </p>
+                            <p className="mt-0.5 text-ink-soft">{sprintPlan.reason} Edit the checklist as needed.</p>
+                          </div>
+                        )}
                       </div>
 
                       <button
