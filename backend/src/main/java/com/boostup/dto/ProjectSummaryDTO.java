@@ -1,5 +1,6 @@
 package com.boostup.dto;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -27,6 +28,11 @@ public record ProjectSummaryDTO(
         Integer sprintOverdueDays,
         List<String> highlights,
         List<String> risks,
-        List<String> recommendations
+        List<String> recommendations,
+        Double estimatedSprintsRemaining,
+        LocalDate estimatedCompletionDate,
+        Integer averageVelocityPoints,
+        Integer completedSprintCount,
+        String etaNote
 ) {
 }

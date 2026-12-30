@@ -293,6 +293,49 @@ public class ProjectSummaryService {
                 .filter(task -> task.getStatusChangedAt() != null && task.getStatusChangedAt().isAfter(weekAgo))
                 .count();
 
+        // ETA uses finished sprints that had tasks, so the average comes from real deliveries.
+        List<Integer> completedHistory = new ArrayList<>();
+        List<Integer> sprintLengths = new ArrayList<>();
+        for (Sprint finished : sprintRepository.findByProjectId(project.getId())) {
+            if (finished.getSprintStatus() != Sprint.SprintStatus.DONE) {
+                continue;
+            }
+            List<Task> finishedTasks = taskRepository.findBySprintSprintId(finished.getSprintId());
+            if (finishedTasks.isEmpty()) {
+                continue;
+            }
+            completedHistory.add(sumPoints(finishedTasks, true));
+            if (finished.getStartDate() != null && finished.getEndDate() != null) {
+                sprintLengths.add((int) Math.max(1, ChronoUnit.DAYS.between(finished.getStartDate(), finished.getEndDate()) + 1));
+            }
+        }
+        int completedSprintCount = completedHistory.size();
+        Integer averageVelocityPoints = completedSprintCount == 0
+                ? null
+                : (int) Math.round(completedHistory.stream().mapToInt(Integer::intValue).average().orElse(0));
+        double averageSprintDays = sprintLengths.isEmpty()
+                ? 14.0
+                : sprintLengths.stream().mapToInt(Integer::intValue).average().orElse(14.0);
+        Double estimatedSprintsRemaining = null;
+        LocalDate estimatedCompletionDate = null;
+        String etaNote;
+        int remainingProjectPoints = totalPoints - donePoints;
+        if (completedSprintCount < 2) {
+            etaNote = "ETA needs at least 2 completed sprints with tasks.";
+        } else if (remainingProjectPoints <= 0) {
+            etaNote = "All tracked story points are done.";
+        } else if (averageVelocityPoints == null || averageVelocityPoints <= 0) {
+            etaNote = "Recent sprints completed no points. ETA is not available.";
+        } else {
+            double sprintsRemaining = remainingProjectPoints / (double) averageVelocityPoints;
+            estimatedSprintsRemaining = Math.round(sprintsRemaining * 10.0) / 10.0;
+            long daysNeeded = (long) Math.ceil(sprintsRemaining * averageSprintDays);
+            estimatedCompletionDate = LocalDate.now().plusDays(daysNeeded);
+            etaNote = "Based on " + averageVelocityPoints + " completed points per sprint over "
+                    + completedSprintCount + " completed sprints, with about "
+                    + Math.round(averageSprintDays) + " days per sprint.";
+        }
+
         return new Snapshot(
                 project, requirements, allTasks, sprint, health, velocity, workload, bottlenecks,
                 cycleTimeDays, velocityTrend,
@@ -301,7 +344,9 @@ public class ProjectSummaryService {
                 requirementsTotal, requirementsDone,
                 totalDays, daysLeft, overdueDays, timeUsedPct,
                 sprintCompletionPct, sprintRemainingPoints, unassignedSprintTasks,
-                completedLast7Days
+                completedLast7Days,
+                estimatedSprintsRemaining, estimatedCompletionDate, averageVelocityPoints,
+                completedSprintCount, etaNote
         );
     }
 
@@ -542,7 +587,12 @@ public class ProjectSummaryService {
                 snapshot.activeSprint == null ? null : snapshot.overdueDays,
                 topHighlights,
                 topRisks,
-                topRecommendations
+                topRecommendations,
+                snapshot.estimatedSprintsRemaining,
+                snapshot.estimatedCompletionDate,
+                snapshot.averageVelocityPoints,
+                snapshot.completedSprintCount,
+                snapshot.etaNote
         );
     }
 
@@ -814,7 +864,12 @@ public class ProjectSummaryService {
             int sprintCompletionPct,
             int sprintRemainingPoints,
             int unassignedSprintTasks,
-            int completedLast7Days
+            int completedLast7Days,
+            Double estimatedSprintsRemaining,
+            LocalDate estimatedCompletionDate,
+            Integer averageVelocityPoints,
+            int completedSprintCount,
+            String etaNote
     ) {
     }
 }

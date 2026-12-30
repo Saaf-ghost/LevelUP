@@ -36,6 +36,36 @@ interface QuickSummary {
   highlights: string[];
   risks: string[];
   recommendations: string[];
+  estimatedSprintsRemaining: number | null;
+  estimatedCompletionDate: string | null;
+  averageVelocityPoints: number | null;
+  completedSprintCount: number | null;
+  etaNote: string | null;
+}
+
+interface SprintReport {
+  sprintId: number;
+  projectId: number;
+  objective: string;
+  status: string;
+  startDate: string;
+  endDate: string;
+  plannedPoints: number;
+  scopePoints: number;
+  completedPoints: number;
+  remainingPoints: number;
+  taskCount: number;
+  doneTasks: number;
+  openTasks: number;
+  healthScore: number;
+  healthLabel: string;
+  baselineAvailable: boolean;
+  baselineScopePoints: number | null;
+  baselineTaskCount: number | null;
+  unfinishedTasks: string[];
+  highlights: string[];
+  risks: string[];
+  recommendations: string[];
 }
 
 interface SummaryContent {
@@ -74,6 +104,13 @@ const formatDateTime = (value?: string | null) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+};
+
+const formatDateOnly = (value?: string | null) => {
+  if (!value) return '';
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
 const StatCard: React.FC<{ label: string; value: string; hint: string; tone?: string }> = ({
@@ -116,8 +153,9 @@ const SummaryListCard: React.FC<{
   </section>
 );
 
-const ProjectSummaryPanel: React.FC<{ projectId: number }> = ({ projectId }) => {
+const ProjectSummaryPanel: React.FC<{ projectId: number; sprintId?: number | null }> = ({ projectId, sprintId }) => {
   const [mode, setMode] = useState<'quick' | 'indepth'>('quick');
+  const [sprintReport, setSprintReport] = useState<SprintReport | null>(null);
 
   const [quick, setQuick] = useState<QuickSummary | null>(null);
   const [quickLoading, setQuickLoading] = useState(true);
@@ -172,6 +210,26 @@ const ProjectSummaryPanel: React.FC<{ projectId: number }> = ({ projectId }) => 
       active = false;
     };
   }, [projectId, loadQuick]);
+
+  useEffect(() => {
+    if (!sprintId) {
+      setSprintReport(null);
+      return;
+    }
+    let active = true;
+    setSprintReport(null);
+    api
+      .get<SprintReport>(`/sprints/${sprintId}/report/quick`)
+      .then(res => {
+        if (active) setSprintReport(res.data);
+      })
+      .catch(() => {
+        if (active) setSprintReport(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sprintId]);
 
   const activeJobId = job && (job.status === 'PENDING' || job.status === 'RUNNING') ? job.jobId : null;
 
@@ -298,7 +356,7 @@ const ProjectSummaryPanel: React.FC<{ projectId: number }> = ({ projectId }) => 
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
           <StatCard
             label="Tasks done"
             value={`${quick.doneTasks}/${quick.totalTasks}`}
@@ -320,7 +378,79 @@ const ProjectSummaryPanel: React.FC<{ projectId: number }> = ({ projectId }) => 
             hint={sprintHint}
             tone={overdue > 0 ? 'text-danger' : 'text-ink'}
           />
+          <StatCard
+            label="Estimated finish"
+            value={quick.estimatedCompletionDate ? formatDateOnly(quick.estimatedCompletionDate) : '—'}
+            hint={quick.etaNote || 'No ETA available yet.'}
+          />
         </div>
+
+        {sprintReport && (
+          <section className="card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Check size={15} className="text-brand" />
+                Sprint report · {sprintReport.objective}
+              </h3>
+              <span className="chip border-line bg-surface-2 uppercase text-ink-soft">{sprintReport.status}</span>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-line bg-surface-2 p-3">
+                <span className="label-xs">Points done</span>
+                <p className="mt-1 font-display text-xl font-semibold text-ink tnum">
+                  {sprintReport.completedPoints}/{sprintReport.scopePoints}
+                </p>
+                <p className="mt-0.5 text-[10px] text-ink-faint tnum">Planned {sprintReport.plannedPoints} SP</p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface-2 p-3">
+                <span className="label-xs">Points left</span>
+                <p className="mt-1 font-display text-xl font-semibold text-ink tnum">{sprintReport.remainingPoints}</p>
+                <p className="mt-0.5 text-[10px] text-ink-faint tnum">{sprintReport.openTasks} open tasks</p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface-2 p-3">
+                <span className="label-xs">Tasks done</span>
+                <p className="mt-1 font-display text-xl font-semibold text-ink tnum">
+                  {sprintReport.doneTasks}/{sprintReport.taskCount}
+                </p>
+                <p className="mt-0.5 text-[10px] text-ink-faint tnum">
+                  {sprintReport.baselineAvailable
+                    ? `Baseline ${sprintReport.baselineScopePoints} SP · ${sprintReport.baselineTaskCount} tasks`
+                    : 'No baseline stored'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface-2 p-3">
+                <span className="label-xs">Health</span>
+                <p className="mt-1 font-display text-xl font-semibold text-ink tnum">{sprintReport.healthScore}/100</p>
+                <p className="mt-0.5 text-[10px] text-ink-faint">{sprintReport.healthLabel.replace('_', ' ')}</p>
+              </div>
+            </div>
+            {sprintReport.unfinishedTasks.length > 0 && (
+              <div className="mt-3 rounded-lg border border-line bg-surface-2 px-3 py-2">
+                <span className="label-xs">Unfinished tasks</span>
+                <ul className="mt-1 flex flex-wrap gap-1.5">
+                  {sprintReport.unfinishedTasks.map((title, index) => (
+                    <li
+                      key={`${title}-${index}`}
+                      className="rounded border border-brand/25 bg-brand-soft px-1.5 py-0.5 text-[10px] text-brand"
+                    >
+                      {title}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(sprintReport.risks.length > 0 || sprintReport.recommendations.length > 0) && (
+              <div className="mt-3 space-y-1 text-[10px] leading-relaxed text-ink-soft">
+                {sprintReport.risks.map((risk, index) => (
+                  <p key={`risk-${index}`}>Risk: {risk}</p>
+                ))}
+                {sprintReport.recommendations.map((rec, index) => (
+                  <p key={`rec-${index}`}>Next: {rec}</p>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
           <SummaryListCard

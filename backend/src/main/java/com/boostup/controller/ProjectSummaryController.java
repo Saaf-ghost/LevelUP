@@ -2,8 +2,10 @@ package com.boostup.controller;
 
 import com.boostup.dto.ProjectSummaryDTO;
 import com.boostup.dto.ProjectSummaryJobDTO;
+import com.boostup.dto.SprintReportDTO;
 import com.boostup.dto.SummaryCallbackDTO;
 import com.boostup.service.ProjectSummaryService;
+import com.boostup.service.SprintReportService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,13 +32,16 @@ public class ProjectSummaryController {
     private static final String CALLBACK_TOKEN_HEADER = "X-AI-Callback-Token";
 
     private final ProjectSummaryService summaryService;
+    private final SprintReportService sprintReportService;
     private final String callbackToken;
 
     public ProjectSummaryController(
             ProjectSummaryService summaryService,
+            SprintReportService sprintReportService,
             @Value("${app.ai.callback-token:}") String callbackToken
     ) {
         this.summaryService = summaryService;
+        this.sprintReportService = sprintReportService;
         this.callbackToken = callbackToken == null ? "" : callbackToken.trim();
     }
 
@@ -63,6 +68,12 @@ public class ProjectSummaryController {
     @PreAuthorize("@projectSecurity.isMember(#projectId)")
     public ProjectSummaryJobDTO getSummaryJob(@PathVariable Long projectId, @PathVariable String jobId) {
         return summaryService.getSummaryJobStatus(projectId, jobId);
+    }
+
+    @GetMapping("/sprints/{sprintId}/report/quick")
+    @PreAuthorize("@projectSecurity.isSprintMember(#sprintId)")
+    public SprintReportDTO getSprintReport(@PathVariable Long sprintId) {
+        return sprintReportService.getQuickReport(sprintId);
     }
 
     @PostMapping("/v1/summaries/{jobId}/callback")

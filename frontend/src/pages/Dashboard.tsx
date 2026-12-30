@@ -1795,7 +1795,7 @@ export const Dashboard: React.FC = () => {
 
           {/* Summary */}
           {activeTab === 'E' && currentProject && (
-            <ProjectSummaryPanel key={currentProject.id} projectId={currentProject.id} />
+            <ProjectSummaryPanel key={currentProject.id} projectId={currentProject.id} sprintId={sprint?.id ?? null} />
           )}
 
           {/* Team */}
