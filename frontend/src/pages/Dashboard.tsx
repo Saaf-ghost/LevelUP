@@ -60,6 +60,14 @@ interface AssigneeSuggestion {
   reason: string;
 }
 
+interface DuplicateMatch {
+  itemType: 'TASK' | 'REQUIREMENT';
+  itemId: number;
+  title: string;
+  requirementId: number | null;
+  score: number;
+}
+
 interface StalledWorkTask {
   taskId: number;
   title: string;
@@ -242,6 +250,7 @@ export const Dashboard: React.FC = () => {
   const [isAddingSubtask, setIsAddingSubtask] = useState(false);
   const [assigneeSuggestions, setAssigneeSuggestions] = useState<AssigneeSuggestion[]>([]);
   const [stalledReport, setStalledReport] = useState<StalledWorkReport | null>(null);
+  const [duplicateMatches, setDuplicateMatches] = useState<DuplicateMatch[]>([]);
 
   useEffect(() => {
     if (activeReqForSubtask === null || !currentProject) {
@@ -285,6 +294,29 @@ export const Dashboard: React.FC = () => {
       active = false;
     };
   }, [activeTab, sprint?.id]);
+
+  useEffect(() => {
+    const title = newSubtaskTitle.trim();
+    if (activeReqForSubtask === null || !currentProject || title.length < 3) {
+      setDuplicateMatches([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api
+        .get<DuplicateMatch[]>(`/projects/${currentProject.id}/duplicates`, { params: { title } })
+        .then(res => {
+          if (active) setDuplicateMatches(res.data);
+        })
+        .catch(() => {
+          if (active) setDuplicateMatches([]);
+        });
+    }, 400);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [newSubtaskTitle, activeReqForSubtask, currentProject]);
 
   const [sprintObjective, setSprintObjective] = useState('');
   const [sprintStart, setSprintStart] = useState('');
@@ -1128,6 +1160,27 @@ export const Dashboard: React.FC = () => {
                           placeholder="e.g. Write integration tests"
                           className="input"
                         />
+                        {duplicateMatches.length > 0 && (
+                          <div className="rounded-lg border border-brand/30 bg-brand-soft px-2.5 py-2 text-[10px] text-brand">
+                            <p className="flex items-center gap-1 font-semibold">
+                              <AlertTriangle size={11} />
+                              Possible duplicate
+                            </p>
+                            <ul className="mt-1 space-y-0.5">
+                              {duplicateMatches.map(match => (
+                                <li key={`${match.itemType}-${match.itemId}`} className="flex items-start justify-between gap-2">
+                                  <span className="truncate">
+                                    {match.itemType === 'TASK' ? 'Task' : 'Requirement'}: {match.title}
+                                  </span>
+                                  <span className="shrink-0 font-bold tnum">{match.score}%</span>
+                                </li>
+                              ))}
+                            </ul>
+                            <p className="mt-1 text-[9px] text-ink-faint">
+                              This is only a warning. You can still add the task.
+                            </p>
+                          </div>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 gap-3">
