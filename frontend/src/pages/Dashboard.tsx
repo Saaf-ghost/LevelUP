@@ -60,6 +60,35 @@ interface AssigneeSuggestion {
   reason: string;
 }
 
+interface StalledWorkTask {
+  taskId: number;
+  title: string;
+  assigneeId: number | null;
+  assigneeName: string;
+  status: string;
+  hoursInStatus: number;
+  hoursSinceActivity: number;
+  thresholdHours: number;
+  stalled: boolean;
+  supportHint: string | null;
+}
+
+interface StalledWorkGroup {
+  assigneeId: number | null;
+  assigneeName: string;
+  taskCount: number;
+  stalledCount: number;
+  tasks: StalledWorkTask[];
+}
+
+interface StalledWorkReport {
+  thresholdHours: number;
+  activityThresholdHours: number;
+  totalFlagged: number;
+  totalStalled: number;
+  groups: StalledWorkGroup[];
+}
+
 const DEFAULT_REQ_COLOR = '#e2560e';
 
 /** Small question mark that shows a short help text on hover or keyboard focus. */
@@ -212,6 +241,7 @@ export const Dashboard: React.FC = () => {
   const [newSubtaskAssignee, setNewSubtaskAssignee] = useState<number | ''>('');
   const [isAddingSubtask, setIsAddingSubtask] = useState(false);
   const [assigneeSuggestions, setAssigneeSuggestions] = useState<AssigneeSuggestion[]>([]);
+  const [stalledReport, setStalledReport] = useState<StalledWorkReport | null>(null);
 
   useEffect(() => {
     if (activeReqForSubtask === null || !currentProject) {
@@ -236,6 +266,25 @@ export const Dashboard: React.FC = () => {
       window.clearTimeout(timer);
     };
   }, [activeReqForSubtask, newSubtaskSP, currentProject]);
+
+  useEffect(() => {
+    if (activeTab !== 'C' || !sprint) {
+      setStalledReport(null);
+      return;
+    }
+    let active = true;
+    api
+      .get<StalledWorkReport>(`/sprints/${sprint.id}/stalled-work`)
+      .then(res => {
+        if (active) setStalledReport(res.data);
+      })
+      .catch(() => {
+        if (active) setStalledReport(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab, sprint?.id]);
 
   const [sprintObjective, setSprintObjective] = useState('');
   const [sprintStart, setSprintStart] = useState('');
@@ -1568,6 +1617,66 @@ export const Dashboard: React.FC = () => {
                       )}
                     </section>
                   </div>
+
+                  <section className="card p-5">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                        <Clock size={16} className="text-danger" />
+                        Stalled work and support
+                        <InfoTip
+                          label="About stalled work"
+                          text="In progress tasks past the review threshold, grouped by assignee. A task is stalled when it has no recorded activity for the activity window."
+                        />
+                      </h3>
+                      {stalledReport && (
+                        <span className="text-[10px] text-ink-faint tnum">
+                          {stalledReport.totalStalled} stalled of {stalledReport.totalFlagged} flagged
+                        </span>
+                      )}
+                    </div>
+                    {stalledReport && stalledReport.groups.length > 0 ? (
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        {stalledReport.groups.map(group => (
+                          <div key={group.assigneeId ?? 'unassigned'} className="rounded-xl border border-line bg-surface-2 p-3">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-ink">{group.assigneeName}</span>
+                              <span className="shrink-0 text-[10px] text-ink-faint tnum">
+                                {group.taskCount} task{group.taskCount === 1 ? '' : 's'} · {group.stalledCount} stalled
+                              </span>
+                            </div>
+                            <div className="space-y-2">
+                              {group.tasks.map(task => (
+                                <div key={task.taskId} className="rounded-lg border border-line bg-surface px-2.5 py-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="truncate text-[11px] font-medium text-ink">{task.title}</p>
+                                    <span
+                                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold tnum ${
+                                        task.stalled
+                                          ? 'border-danger/30 bg-danger-soft text-danger'
+                                          : 'border-brand/25 bg-brand-soft text-brand'
+                                      }`}
+                                    >
+                                      {task.stalled ? 'Stalled' : 'In review'} ·{' '}
+                                      {task.hoursInStatus >= 24
+                                        ? `${(task.hoursInStatus / 24).toFixed(1)} d`
+                                        : `${Math.round(task.hoursInStatus)} h`}
+                                    </span>
+                                  </div>
+                                  {task.supportHint && (
+                                    <p className="mt-1 text-[10px] leading-relaxed text-ink-faint">{task.supportHint}</p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="py-3 text-center text-[11px] italic text-ink-faint">
+                        No In progress task is past the {stalledReport?.thresholdHours ?? 48}h review threshold.
+                      </p>
+                    )}
+                  </section>
                 </>
               ) : (
                 <div className="card flex flex-col items-center justify-center p-12 text-center">

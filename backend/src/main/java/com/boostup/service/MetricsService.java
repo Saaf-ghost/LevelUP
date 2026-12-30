@@ -2,7 +2,11 @@ package com.boostup.service;
 
 import com.boostup.dto.BottleneckDTO;
 import com.boostup.dto.CapacityDTO;
+import com.boostup.model.DecisionNote;
 import com.boostup.dto.HealthDTO;
+import com.boostup.dto.StalledWorkDTO;
+import com.boostup.dto.StalledWorkGroupDTO;
+import com.boostup.dto.StalledWorkReportDTO;
 import com.boostup.dto.VelocityDTO;
 import com.boostup.dto.VelocityTrendDTO;
 import com.boostup.dto.WorkloadDTO;
@@ -21,6 +25,7 @@ import com.boostup.service.factory.MetricCalculatorFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
@@ -43,6 +48,7 @@ public class MetricsService {
     private final AuthorizationService authorizationService;
     private final SprintAlarmService sprintAlarmService;
     private final int reviewThresholdHours;
+    private final int stalledActivityHours;
 
     public MetricsService(
             SprintRepository sprintRepository,
@@ -53,7 +59,8 @@ public class MetricsService {
             MetricFormulaCalculator calculator,
             AuthorizationService authorizationService,
             SprintAlarmService sprintAlarmService,
-            @Value("${app.metrics.review-threshold-hours:24}") int reviewThresholdHours
+            @Value("${app.metrics.review-threshold-hours:24}") int reviewThresholdHours,
+            @Value("${app.metrics.stalled-activity-hours:24}") int stalledActivityHours
     ) {
         this.sprintRepository = sprintRepository;
         this.projetRepository = projetRepository;
@@ -64,6 +71,7 @@ public class MetricsService {
         this.authorizationService = authorizationService;
         this.sprintAlarmService = sprintAlarmService;
         this.reviewThresholdHours = reviewThresholdHours;
+        this.stalledActivityHours = stalledActivityHours;
     }
 
     public CapacityDTO getCapacity(Long sprintId) {
@@ -112,6 +120,98 @@ public class MetricsService {
                 .map(task -> toBottleneck(task, now))
                 .filter(bottleneck -> bottleneck.hoursInCurrentStatus() >= reviewThresholdHours)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public StalledWorkReportDTO getStalledWork(Long sprintId) {
+        Sprint sprint = getSprint(sprintId);
+        LocalDateTime now = LocalDateTime.now();
+        List<Task> inProgress = taskRepository.findBySprintSprintIdAndStatus(sprint.getSprintId(), Task.TaskStatus.IN_PROGRESS);
+
+        Map<Long, String> names = new LinkedHashMap<>();
+        Map<Long, List<StalledWorkDTO>> byAssignee = new LinkedHashMap<>();
+        int totalFlagged = 0;
+        int totalStalled = 0;
+        for (Task task : inProgress) {
+            LocalDateTime since = task.getStatusChangedAt() == null ? task.getUpdatedAt() : task.getStatusChangedAt();
+            double hoursInStatus = hoursBetween(since, now);
+            if (hoursInStatus < reviewThresholdHours) {
+                continue;
+            }
+            double hoursSinceActivity = hoursBetween(latestActivity(task), now);
+            boolean stalled = hoursSinceActivity >= stalledActivityHours;
+            Long assigneeId = task.getAssignee() == null ? null : task.getAssignee().getId();
+            String assigneeName = task.getAssignee() == null ? "Unassigned" : task.getAssignee().getFullName();
+            String hint = stalled
+                    ? "No activity for " + round(hoursSinceActivity / 24.0) + " days. Offer support or check for a blocker."
+                    : null;
+
+            StalledWorkDTO item = new StalledWorkDTO(
+                    task.getId(),
+                    task.getTitle(),
+                    assigneeId,
+                    assigneeName,
+                    task.getStatus().name(),
+                    round(hoursInStatus),
+                    round(hoursSinceActivity),
+                    reviewThresholdHours,
+                    stalled,
+                    hint
+            );
+            totalFlagged++;
+            if (stalled) {
+                totalStalled++;
+            }
+            names.putIfAbsent(assigneeId, assigneeName);
+            byAssignee.computeIfAbsent(assigneeId, key -> new ArrayList<>()).add(item);
+        }
+
+        List<StalledWorkGroupDTO> groups = new ArrayList<>();
+        for (Map.Entry<Long, List<StalledWorkDTO>> entry : byAssignee.entrySet()) {
+            List<StalledWorkDTO> tasks = entry.getValue().stream()
+                    .sorted(Comparator.comparing(StalledWorkDTO::hoursInStatus).reversed())
+                    .toList();
+            int stalledCount = (int) tasks.stream().filter(StalledWorkDTO::stalled).count();
+            groups.add(new StalledWorkGroupDTO(
+                    entry.getKey(),
+                    names.get(entry.getKey()),
+                    tasks.size(),
+                    stalledCount,
+                    tasks
+            ));
+        }
+        groups.sort(Comparator
+                .comparing(StalledWorkGroupDTO::stalledCount, Comparator.reverseOrder())
+                .thenComparing(group -> group.tasks().isEmpty() ? 0.0 : group.tasks().get(0).hoursInStatus(), Comparator.reverseOrder()));
+
+        return new StalledWorkReportDTO(reviewThresholdHours, stalledActivityHours, totalFlagged, totalStalled, groups);
+    }
+
+    /** Latest recorded activity on a task: status changes and decision notes. */
+    private LocalDateTime latestActivity(Task task) {
+        LocalDateTime latest = task.getStatusChangedAt();
+        if (task.getStatusHistory() != null) {
+            for (TaskStatusHistory entry : task.getStatusHistory()) {
+                if (entry.getChangedAt() != null && (latest == null || entry.getChangedAt().isAfter(latest))) {
+                    latest = entry.getChangedAt();
+                }
+            }
+        }
+        if (task.getDecisionNotes() != null) {
+            for (DecisionNote note : task.getDecisionNotes()) {
+                if (note.getCreatedAt() != null && (latest == null || note.getCreatedAt().isAfter(latest))) {
+                    latest = note.getCreatedAt();
+                }
+            }
+        }
+        return latest == null ? (task.getUpdatedAt() == null ? LocalDateTime.now() : task.getUpdatedAt()) : latest;
+    }
+
+    private double hoursBetween(LocalDateTime from, LocalDateTime to) {
+        if (from == null) {
+            return 0.0;
+        }
+        return Math.max(0.0, Duration.between(from, to).toMinutes() / 60.0);
     }
 
     public HealthDTO getHealth(Long sprintId) {

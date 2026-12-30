@@ -3,6 +3,7 @@ package com.boostup.controller;
 import com.boostup.dto.BottleneckDTO;
 import com.boostup.dto.CapacityDTO;
 import com.boostup.dto.HealthDTO;
+import com.boostup.dto.StalledWorkReportDTO;
 import com.boostup.dto.VelocityDTO;
 import com.boostup.dto.VelocityTrendDTO;
 import com.boostup.dto.WorkloadDTO;
@@ -47,6 +48,12 @@ public class MetricsController {
     @PreAuthorize("@projectSecurity.isSprintMember(#id)")
     public List<BottleneckDTO> getBottlenecks(@PathVariable Long id) {
         return metricsService.getBottlenecks(id);
+    }
+
+    @GetMapping("/sprints/{id}/stalled-work")
+    @PreAuthorize("@projectSecurity.isSprintMember(#id)")
+    public StalledWorkReportDTO getStalledWork(@PathVariable Long id) {
+        return metricsService.getStalledWork(id);
     }
 
     @GetMapping("/sprints/{id}/health")
